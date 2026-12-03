@@ -62,7 +62,7 @@ Four independent caches, each keyed on what it actually contains:
 | Cache | Key | Contents |
 |-------|-----|----------|
 | roll cache | `spec22-src-roll-v2-<platform>-<hash(rolled inputs)>` | the rolled source tarballs + SHA256SUMS |
-| build prefix | `tebako-runtime-<os>-<arch>-<version>-<tebako-ver>-<src_sha256>-v<CACHE_VER>` | the whole `.build` prefix |
+| build prefix | `tebako-runtime-<os>-<arch>-<version>-<tebako-ver>-<src_sha256>-v<CACHE_VER>[-wsdrive-<letter>]` | the whole `.build` prefix |
 | staged link unit | `link-unit-staged-v1-<os>-<arch>-<tebako-sha>-<dwarfs-sha>-<hash(ci/link-unit*.sh)>` | the fully staged link unit (compile skipped on hit) |
 | published link unit | release-pin download (no cache scope) | the native closure per triplet — the terminal state |
 
@@ -85,6 +85,29 @@ read from the pinned release's SHA256SUMS (normal path) or from the
 roll's own SHA256SUMS (chain gate, via `TEBAKO_SRC_MIRROR`). The build
 prefix cache is `save-always: true` — a red leg must never poison the
 next one.
+
+The windows legs' trailing `-wsdrive-<letter>` segment
+(tebako-runtime-ruby#405) is the prefix key's workspace-drive dimension,
+computed by `ci/build-prefix-key.sh` and EMPTY on POSIX (the key there is
+byte-identical to before). The restored `.build` prefix bakes ABSOLUTE
+paths at configure/prepare time — `CMakeCache.txt`'s
+`CMAKE_CACHEFILE_DIR`, the ruby Makefile's `TEBAKO_MINILIBS` with
+`TEBAKO_RUST_LIBDIR` spelled absolute, `config.status`'s
+`LIBRUBYARG_STATIC` — and the hosted windows fleet draws mixed `C:\a` /
+`D:\a` workspaces mid-rollout. A prefix restored under the other drive is
+dead by construction (cmake configure refuses the CMakeCache dir; the
+miniruby link dies on the stale drive's link-unit archives — run
+46526021929 attempts 1-2: a main-leg `C:\a` prefix restored on a `D:\a`
+PR runner — a PR run reads the default branch's cache entries). The
+segment makes a cross-drive restore impossible BY
+CONSTRUCTION: each drive flavor saves and restores its own prefix, and
+the mixed fleet pays exactly one cold build per flavor, never a repeated
+one. `ci/build-prefix-workspace-guard.sh` is the named assert on every
+windows host leg before the build: a restored prefix that still spells a
+foreign drive names a key-wiring drift, never something a re-run fixes.
+The same class lives in `ci/link-unit.sh` (the pin's miss path): the
+msys64 root resolves from the workspace drive at use time through
+`ci/workspace-drive.sh`, never the hardcoded `/d/a` literal it carried.
 
 **For this to save anything, `src_sha256` must be content-addressed:**
 identical patched source ⇒ identical tarball bytes ⇒ identical sha256 ⇒
