@@ -8,7 +8,10 @@ require "yaml"
 # job (which keys the cache on it). Fault isolation: the key carries the
 # version's OWN source tarball sha256, so a per-line source change
 # re-spends only that line's legs; CACHE_VER stays the manual escape
-# hatch. Locked here so a drift between the two jobs fails loudly.
+# hatch; and the trailing workspace-drive segment (tebako-runtime-ruby#405,
+# empty on POSIX) keeps a restored prefix's baked absolute paths on the
+# drive that wrote them. Locked here so a drift between the two jobs fails
+# loudly.
 RSpec.describe "build-platform reusable workflow" do
   let(:workflow_path) { File.join(REPO_ROOT, ".github", "workflows", "_build-platform.yml") }
   let(:workflow) { YAML.load_file(workflow_path) }
@@ -18,8 +21,62 @@ RSpec.describe "build-platform reusable workflow" do
                          .find { |step| step["name"] == "Cache build prefix" }
     expect(cache_step.dig("with", "key")).to eq(
       "tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-" \
-      "${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}"
+      "${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}" \
+      "${{ steps.prefix-drive.outputs.suffix }}"
     )
+  end
+
+  # tebako-runtime-ruby#405: the restored .build prefix bakes absolute
+  # paths at configure/prepare time (CMakeCache.txt's CMAKE_CACHEFILE_DIR,
+  # the Makefile's TEBAKO_MINILIBS with TEBAKO_RUST_LIBDIR absolute,
+  # config.status's LIBRUBYARG_STATIC), so a cross-drive restore is dead by
+  # construction (run 46526021929 attempts 1-2: a main-leg C:\a prefix
+  # restored on a D:\a runner — cmake's "different than the directory
+  # c:/a/..." refusal, then the miniruby link dying on
+  # C:/a/.../libtebako_driver.a). The drive segment in the key makes the
+  # cross-drive restore impossible BY CONSTRUCTION, and the guard step is
+  # the named failure for a key-wiring drift. Locked structurally.
+  it "keys the build prefix on the workspace drive and guards the restored drive" do
+    steps = workflow.fetch("jobs").fetch("build").fetch("steps")
+    names = steps.map { |step| step["name"].to_s }
+
+    # The segment computation rides the shared script (the CI logic owns
+    # the shell, never the YAML run-block), runs before the cache step,
+    # and shares the cache step's host-only gate.
+    prefix_drive = steps.find { |step| step["id"] == "prefix-drive" }
+    expect(prefix_drive).not_to be_nil
+    expect(prefix_drive.fetch("run")).to eq("bash ci/build-prefix-key.sh")
+    expect(prefix_drive.dig("env", "LEG_OS")).to eq("${{ matrix.env.os }}")
+    expect(prefix_drive["if"]).to eq("matrix.env.container == null")
+    expect(names.index("Compute the build prefix's workspace-drive segment"))
+      .to be < names.index("Cache build prefix")
+    cache_key = steps.find { |step| step["name"] == "Cache build prefix" }
+                     .dig("with", "key").to_s
+    expect(cache_key).to end_with("${{ steps.prefix-drive.outputs.suffix }}")
+
+    # The named assert: windows-only, after the link-unit download (the
+    # archives the baked spelling names must exist for the resolution
+    # check), before the build.
+    guard = steps.find { |step| step["name"] == "Guard the restored build prefix's workspace drive (windows)" }
+    expect(guard).not_to be_nil
+    expect(guard["if"].to_s).to include("matrix.env.container == null", "matrix.env.os == 'windows'")
+    expect(guard.fetch("run")).to eq("bash ci/build-prefix-workspace-guard.sh")
+    expect(names.index("Guard the restored build prefix's workspace drive (windows)"))
+      .to be > names.index("Assert the staged link unit is complete")
+    expect(names.index("Guard the restored build prefix's workspace drive (windows)"))
+      .to be < names.index("Build runtime on Windows")
+  end
+
+  # The windows link-unit source staging (ci/link-unit.sh, the pin's miss
+  # path) once hardcoded the msys64 root as /d/a/_temp/msys64 — a literal
+  # D: drive, silently wrong on a C:\a draw (tebako-runtime-ruby#405's
+  # class). It resolves the workspace drive at use time through the shared
+  # ci/workspace-drive.sh — locked so the literal cannot return.
+  it "resolves the windows link-unit msys root from the workspace drive (never a literal)" do
+    src = File.read(File.join(REPO_ROOT, "ci", "link-unit.sh"))
+    expect(src).to include("ci/workspace-drive.sh")
+    expect(src).not_to include("/d/a/_temp/msys64")
+    expect(src).not_to include("/c/a/_temp/msys64")
   end
 
   # tebako#716's era gate (spec 05 §2's era law): the language segment of

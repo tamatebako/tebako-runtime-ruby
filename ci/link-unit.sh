@@ -13,7 +13,21 @@ set -euo pipefail
 #   downloads its OWN msys2 for the autotools ports and the two runtimes
 #   ABI-clash (openssl's perl eval crash). Git's own /usr/bin carries the
 #   coreutils and is PROVEN safe (the Git-bash legs build openssl fine).
-export PATH="/d/a/_temp/msys64/ucrt64/bin:/c/Program Files/Git/usr/bin:/c/Program Files/Git/cmd:/c/Users/runneradmin/.cargo/bin:/c/Windows/System32"
+# The msys64 root rides the workspace drive at use time, NEVER a hardcoded
+# letter (tebako-runtime-ruby#405): setup-msys2 installs beside the
+# runner's workspace (<drive>:\a\_temp\msys64), and the hosted fleet draws
+# both C:\a and D:\a workspaces — a literal letter is silently wrong on
+# half the pool (this script previously assumed D:). ci/workspace-drive.sh
+# owns the drive-letter computation; the tail rides RUNNER_WORKSPACE
+# itself (any workspace shape, never a baked `\a`).
+drive=$(bash ci/workspace-drive.sh)
+# RUNNER_WORKSPACE (never GITHUB_WORKSPACE, the repo dir): the _temp dir
+# setup-msys2 installs into is its sibling, so the root must ride it.
+ws="${RUNNER_WORKSPACE:?RUNNER_WORKSPACE unset — cannot place the msys64 root}"
+# Strip the leading '<letter>:' — the msys form spells the drive bare.
+ws_tail=${ws#?:}
+msys_root="/${drive}${ws_tail//\\//}/_temp/msys64"
+export PATH="${msys_root}/ucrt64/bin:/c/Program Files/Git/usr/bin:/c/Program Files/Git/cmd:/c/Users/runneradmin/.cargo/bin:/c/Windows/System32"
 
 # CRT probe (the __imp___msvcrt_assert link failure, 2026-07-31): rustc's
 # -nodefaultlibs late-lib recipe adds -lmsvcrt but no -lucrt/-lucrtbase;
@@ -29,5 +43,5 @@ for a in libmsvcrt.a libucrt.a libucrtbase.a libmsvcrt-os.a libmingwex.a; do
 done
 
 mkdir -p .build/link-unit
-/d/a/_temp/msys64/ucrt64/bin/ruby.exe tebako-rs/tools/stage_link_unit \
+"${msys_root}/ucrt64/bin/ruby.exe" tebako-rs/tools/stage_link_unit \
   .build/link-unit --target x86_64-pc-windows-gnu

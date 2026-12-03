@@ -922,6 +922,29 @@ jobs:
         run: |
           mkdir -p runtime-packages
 
+      # tebako-runtime-ruby#405: the hosted windows fleet is mid-rollout
+      # with mixed C:\a / D:\a workspace drives, and the restored .build
+      # prefix bakes absolute paths at configure/prepare time
+      # (CMakeCache.txt's CMAKE_CACHEFILE_DIR, the ruby Makefile's
+      # TEBAKO_MINILIBS with TEBAKO_RUST_LIBDIR spelled absolute,
+      # config.status's LIBRUBYARG_STATIC). A prefix restored under a
+      # runner whose workspace sits on a DIFFERENT drive is dead by
+      # construction — cmake configure refuses it ("different than the
+      # directory c:/a/... where CMakeCache.txt was created") and the
+      # miniruby link dies on the stale drive's link-unit archives (run
+      # 46526021929 attempts 1-2: a main-leg C:\a prefix restored on a
+      # D:\a runner). The key segment below makes a cross-drive restore
+      # impossible by construction: a D:\a leg only ever restores a
+      # D:\a-baked prefix. Empty on POSIX (no drive letter — the key is
+      # byte-identical to before).
+      - name: Compute the build prefix's workspace-drive segment
+        id: prefix-drive
+        if: matrix.env.container == null
+        shell: bash
+        env:
+          LEG_OS: ${{ matrix.env.os }}
+        run: bash ci/build-prefix-key.sh
+
       # Per-(platform, ruby) cache of the whole build prefix (.build), which
       # holds both the ruby-independent deps and the ruby-specific build
       # trees. The key carries the version's OWN source tarball sha256
@@ -952,7 +975,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}
+          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
           save-always: true
 
       # The v2 link unit (image era): staged ONCE per platform-arch by
@@ -992,6 +1015,19 @@ jobs:
             compgen -G "$unit/closure/*.a" > /dev/null || { echo "::error::$unit carries no closure/*.a — the link-unit job's artifact is incomplete"; exit 1; }
           fi
           echo "staged link unit OK: $(find "$unit/closure" -name '*.a' 2>/dev/null | wc -l) closure archives"
+
+      # tebako-runtime-ruby#405's named assert: with the workspace-drive
+      # segment in the prefix key, a restored .build prefix always bakes
+      # THIS runner's drive — a mismatch names a key-wiring drift instead
+      # of dying an hour in at configure ("different than the directory
+      # c:/a/... where CMakeCache.txt was created") or at the miniruby
+      # link ('no such file or directory: C:/a/.../libtebako_driver.a').
+      # Runs after the link-unit download so the archives the baked
+      # spelling names exist for the resolution check.
+      - name: Guard the restored build prefix's workspace drive (windows)
+        if: matrix.env.container == null && matrix.env.os == 'windows'
+        shell: bash
+        run: bash ci/build-prefix-workspace-guard.sh
 
       # CHAIN GATE: the draft chain's source roll (the roll-source job
       # above). build_runtime takes the roll via --src-mirror.
