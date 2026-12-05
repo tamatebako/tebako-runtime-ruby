@@ -267,7 +267,18 @@ macos_deployment_target: "14.0"
 # LoadError class) — the unit now rebinds the two symbols in-process at
 # boot (indirect-symbol rewrite + add-image callback), no insertion
 # needed. Contract unchanged (2).
-link_unit_release: "v2.8.89"
+# v2.8.89 -> v2.8.91 (skipping v2.8.90, whose implicit-ring TLS arm is
+# red under ureq 3.6.0): two environment-drift repairs (ureq 3.6.0's
+# aws-lc default — the explicit per-platform provider, tebako#1193; the
+# VS18 aws-lc-sys aarch64 build break — clang-cl) plus tebako#1194's
+# windows native-data seam: a payload manifest's materialize_dirs key
+# (schema_minor 19) makes the driver extract declared in-image subtrees
+# and map the VFS drive letter at the union mirror, so a native
+# extension's OS-level read of A:/… resolves to verified host bytes
+# (the rhoella-cldr data package's case, tebako#1192). A runtime pair
+# built from this pin serves native reads of declared subtrees on
+# windows; POSIX pairs are unchanged (preload covers them).
+link_unit_release: "v2.8.91"
 
 # The registry-render gate's reader pin (trr#241): the tamatebako/tebako
 # release whose CLI validates every accumulated registry mirror with
