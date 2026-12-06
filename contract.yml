@@ -267,6 +267,13 @@ macos_deployment_target: "14.0"
 # LoadError class) — the unit now rebinds the two symbols in-process at
 # boot (indirect-symbol rewrite + add-image callback), no insertion
 # needed. Contract unchanged (2).
+# v2.8.91 -> v2.8.92: the seam at press time (tebako#1198, tebako#1192)
+# — the driver keeps the §4a discovery markers past the env scrub
+# (TEBAKO_VFS_DRIVE / TEBAKO_MATERIALIZED_MIRROR blanked at boot's end
+# before), and the DefineDosDeviceW raw target is the correct
+# single-backslash NT spelling (ERROR_INVALID_NAME on A:/ before). A
+# runtime pair built from this pin proves the seam at press for a
+# payload declaring materialize_dirs (the rhoella-cldr case).
 # v2.8.89 -> v2.8.91 (skipping v2.8.90, whose implicit-ring TLS arm is
 # red under ureq 3.6.0): two environment-drift repairs (ureq 3.6.0's
 # aws-lc default — the explicit per-platform provider, tebako#1193; the
@@ -278,7 +285,7 @@ macos_deployment_target: "14.0"
 # (the rhoella-cldr data package's case, tebako#1192). A runtime pair
 # built from this pin serves native reads of declared subtrees on
 # windows; POSIX pairs are unchanged (preload covers them).
-link_unit_release: "v2.8.91"
+link_unit_release: "v2.8.92"
 
 # The registry-render gate's reader pin (trr#241): the tamatebako/tebako
 # release whose CLI validates every accumulated registry mirror with
