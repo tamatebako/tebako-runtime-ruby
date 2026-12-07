@@ -285,7 +285,7 @@ macos_deployment_target: "14.0"
 # (the rhoella-cldr data package's case, tebako#1192). A runtime pair
 # built from this pin serves native reads of declared subtrees on
 # windows; POSIX pairs are unchanged (preload covers them).
-link_unit_release: "v2.8.92"
+link_unit_release: "v2.8.93"
 
 # The registry-render gate's reader pin (trr#241): the tamatebako/tebako
 # release whose CLI validates every accumulated registry mirror with
