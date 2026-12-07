@@ -264,6 +264,6 @@ jobs:
           # leg byte-reproduces across runners. Repin when matrix.json's
           # tidy vocabulary moves. The dispatched run is what goes red on
           # drift; this job is green once the dispatch lands.
-          gh workflow run reproduce.yml --ref "${GITHUB_REF_NAME}" \
+          gh workflow run reproduce.yml --repo tamatebako/tebako-runtime-ruby --ref "${GITHUB_REF_NAME}" \
             -f tag="$tag" -f ruby_version=4.0.9 -f platform=linux-gnu -f arch=x86_64
           echo "::notice::dispatched reproduce.yml for $tag (ruby 4.0.9 × linux-gnu × x86_64)"
