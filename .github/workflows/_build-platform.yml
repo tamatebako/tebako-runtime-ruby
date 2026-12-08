@@ -2522,7 +2522,63 @@ jobs:
     needs: [roll-source, compute, preflight-containers, link-unit, build, publish, dogfood]
     if: ${{ always() && !cancelled() && !inputs.audit }}
     runs-on: ubuntu-24.04
+    permissions:
+      actions: write  # jobs/rerun — the cancelled-leg refire (#1076)
+      contents: read
     steps:
+      - name: Re-fire cancelled legs once
+        id: refire
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The runner-capacity cancel (#1076, tamatebako/tebako#1209):
+          # GitHub cancels a queued matrix leg when no runner is
+          # assigned — infra, not a verdict. Re-fire each cancelled job
+          # ONCE and re-evaluate before the gate declares red; the
+          # jobs/rerun API starts a fresh attempt inside this run, and
+          # the gate below substitutes needs.*.result for the refired
+          # legs with this step's API re-verification.
+          cancelled_ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=200" \
+            --jq '.jobs[] | select(.conclusion == "cancelled") | .id')"
+          if [ -z "$cancelled_ids" ]; then
+            echo "no cancelled legs — nothing to re-fire"
+            echo "refired=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "refired=true" >> "$GITHUB_OUTPUT"
+          echo "cancelled legs: $(echo "$cancelled_ids" | tr '\n' ' ') — re-firing each once"
+          for id in $cancelled_ids; do
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/jobs/$id/rerun" >/dev/null \
+              || echo "::warning::refire of job $id refused (the gate below evaluates what stands)"
+          done
+          # Poll the re-fired attempts to completion (a bounded budget —
+          # a leg's own timeout is the envelope, never an infinite wait).
+          deadline=$((SECONDS + 3600))
+          pending=1
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            pending=0
+            for id in $cancelled_ids; do
+              status="$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id" --jq .status)"
+              [ "$status" != "completed" ] && pending=$((pending + 1))
+            done
+            [ "$pending" -eq 0 ] && break
+            sleep 60
+          done
+          if [ "$pending" -ne 0 ]; then
+            echo "::error::cancelled legs did not complete within the refire budget — the gate declares red"
+            exit 1
+          fi
+          for id in $cancelled_ids; do
+            conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id" --jq .conclusion)"
+            name="$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id" --jq .name)"
+            echo "refired $name: $conclusion"
+            if [ "$conclusion" != "success" ]; then
+              echo "::error::refired leg still not green: $name ($conclusion)"
+              exit 1
+            fi
+          done
+          echo "every refired leg is green — the gate proceeds"
       - name: Gate on the legs
         run: |
           set -euo pipefail
@@ -2555,16 +2611,27 @@ jobs:
               *) echo "::error::the link-unit staging failed: ${{ needs.link-unit.result }}"
                  exit 1 ;;
             esac
-            if [ "${{ needs.build.result }}" != "success" ]; then
-              echo "::error::not every ${{ inputs.platform }} leg succeeded: ${{ needs.build.result }}"
+            build_result="${{ needs.build.result }}"
+            if [ "$build_result" = "cancelled" ] && [ "${{ steps.refire.outputs.refired }}" = "true" ]; then
+              # The refire step re-verified every cancelled leg green via
+              # the API (its own failure is the named red above) — the
+              # needs snapshot's 'cancelled' is the pre-refire reading.
+              build_result="success"
+            fi
+            if [ "$build_result" != "success" ]; then
+              echo "::error::not every ${{ inputs.platform }} leg succeeded: $build_result"
               exit 1
             fi
           fi
           # A publish-requested run gates on the publish legs too (the job
           # is skipped outright when publish was not requested — that is
           # the success() semantics for a non-publish run).
-          if [ "${{ inputs.publish }}" = "true" ] && [ "${{ needs.compute.outputs.run }}" = "true" ] && [ "${{ needs.publish.result }}" != "success" ]; then
-            echo "::error::not every ${{ inputs.platform }} publish leg succeeded: ${{ needs.publish.result }}"
+          publish_result="${{ needs.publish.result }}"
+          if [ "$publish_result" = "cancelled" ] && [ "${{ steps.refire.outputs.refired }}" = "true" ]; then
+            publish_result="success"  # same refire substitution as build
+          fi
+          if [ "${{ inputs.publish }}" = "true" ] && [ "${{ needs.compute.outputs.run }}" = "true" ] && [ "$publish_result" != "success" ]; then
+            echo "::error::not every ${{ inputs.platform }} publish leg succeeded: $publish_result"
             exit 1
           fi
           if [ "$dogfood_required" = "true" ] && [ "${{ needs.dogfood.result }}" != "success" ]; then
