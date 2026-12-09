@@ -598,7 +598,16 @@ endif(IS_GNU)
 # The ${GNU_BASH} -c invocation is the ruby ExternalProject's own
 # configure idiom (the msys legs run every autotools step through it);
 # CC pins the top build's compiler so the archive's objects are the
-# same toolchain's as every other deps artifact.
+# same toolchain's as every other deps artifact. The vendored autotools
+# dep must never regenerate its aclocal.m4/configure/Makefile.in: the
+# tarball's copies are valid and newer than configure.ac, but a
+# cache-restore or extract-timestamp artifact can flip the freshness and
+# make's aclocal.m4 rule fires — and aclocal-1.15 cannot regenerate on
+# this toolchain (gettext-devel's progtest.m4 is absent from its macro
+# dir, so aclocal dies with "file '…/usr/share/aclocal/progtest.m4' does
+# not exist", the windows/3.1.6 leg of the 0.17.21 publish). The touch
+# pins every autotools output newer than configure.ac, so make never
+# regenerates and aclocal never runs.
 if(IS_MSYS)
   ExternalProject_Add(${LIBYAML_PRJ}
     PREFIX ${DEPS}
@@ -608,6 +617,7 @@ if(IS_MSYS)
     SOURCE_DIR ${LIBYAML_SOURCE_DIR}
     BINARY_DIR ${LIBYAML_BINARY_DIR}
     UPDATE_COMMAND ""
+    PATCH_COMMAND ${GNU_BASH} -c "cd ${LIBYAML_SOURCE_DIR} && touch aclocal.m4 configure include/config.h.in config/ltmain.sh config/config.guess config/config.sub && find . -name Makefile.in -exec touch {} +"
     CONFIGURE_COMMAND ${GNU_BASH} -c "CC='${CMAKE_C_COMPILER}' ${LIBYAML_SOURCE_DIR}/configure --prefix=${DEPS} --disable-shared --enable-static ${LIBYAML_TRIPLE_OPTIONS}"
     BUILD_COMMAND ${GNU_BASH} -c "make -j${NCORES}"
     INSTALL_COMMAND ${GNU_BASH} -c "make install"
