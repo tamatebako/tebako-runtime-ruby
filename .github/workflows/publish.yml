@@ -280,6 +280,12 @@ jobs:
       contents: write
       packages: write
       id-token: write
+      # actions: the called workflow's verify job re-fires cancelled legs
+      # once via the jobs/rerun API (#1076) — the grant flows from here
+      # (a reusable workflow never elevates past the caller's grant; without
+      # this every caller startup-fails with "requesting 'actions: write',
+      # but is only allowed 'actions: none'").
+      actions: write
       # attestations: the called workflow's publish job closes with the
       # SLSA L3 provenance arm — the grant flows from here, same as
       # id-token above.
@@ -311,6 +317,12 @@ jobs:
       contents: write
       packages: write
       id-token: write
+      # actions: the called workflow's verify job re-fires cancelled legs
+      # once via the jobs/rerun API (#1076) — the grant flows from here
+      # (a reusable workflow never elevates past the caller's grant; without
+      # this every caller startup-fails with "requesting 'actions: write',
+      # but is only allowed 'actions: none'").
+      actions: write
       # attestations: the called workflow's publish job closes with the
       # SLSA L3 provenance arm — the grant flows from here, same as
       # id-token above.
@@ -342,6 +354,12 @@ jobs:
       contents: write
       packages: write
       id-token: write
+      # actions: the called workflow's verify job re-fires cancelled legs
+      # once via the jobs/rerun API (#1076) — the grant flows from here
+      # (a reusable workflow never elevates past the caller's grant; without
+      # this every caller startup-fails with "requesting 'actions: write',
+      # but is only allowed 'actions: none'").
+      actions: write
       # attestations: the called workflow's publish job closes with the
       # SLSA L3 provenance arm — the grant flows from here, same as
       # id-token above.
@@ -373,6 +391,12 @@ jobs:
       contents: write
       packages: write
       id-token: write
+      # actions: the called workflow's verify job re-fires cancelled legs
+      # once via the jobs/rerun API (#1076) — the grant flows from here
+      # (a reusable workflow never elevates past the caller's grant; without
+      # this every caller startup-fails with "requesting 'actions: write',
+      # but is only allowed 'actions: none'").
+      actions: write
       # attestations: the called workflow's publish job closes with the
       # SLSA L3 provenance arm — the grant flows from here, same as
       # id-token above.
