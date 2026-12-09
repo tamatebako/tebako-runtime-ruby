@@ -1141,6 +1141,17 @@ RSpec.describe TebakoRuntimeBuilder::BootSmoke, :boot_smoke do
           # and the image.
           env = described_class::ENV_SCRUBBED.to_h { |key| [key, nil] }
           env["RUBYOPT"] = nil
+          # HOME rides inside the granted scratch too: rubygems'
+          # default_path pulls the HOME-derived user dir into Gem.path
+          # whenever File.exist?(user_home), and the prelude's default-gem
+          # activation (error_highlight) then stub-scans that dir — under
+          # the jail its host spelling is denied, and ruby's Dir.glob
+          # raises EPERM where ENOENT/EACCES would just return empty, so
+          # the boot dies before the probe runs whenever the sidecar
+          # traverse grant exposes the host home to the family. The probe
+          # must be deterministic against the runner's home state, so
+          # user_dir points at a dir the jail grants.
+          env["HOME"] = scratch
           env["TEBAKO_JAIL"] = "deny;#{scratch}:#{scratch}:rw"
           env["TEBAKO_JAIL_JOURNAL"] = File.join(scratch, "journal.log")
           env["TEBAKO_RUNTIME_IMAGE"] = image if File.file?(image)
