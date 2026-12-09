@@ -70,6 +70,10 @@ jobs:
       contents: write
       packages: write
       id-token: write
+      # actions: the verify job re-fires cancelled legs once via the
+      # jobs/rerun API (#1076) — the grant flows from here (same caller's
+      # grant rule as the SLSA arm below).
+      actions: write
       # attestations: the called workflow's publish job closes with the
       # SLSA L3 provenance arm — the grant flows from here (a reusable
       # workflow never elevates past the caller's grant; omitting this
