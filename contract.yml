@@ -327,4 +327,9 @@ registry_reader_release: "v2.8.28"
 # (this factory's adapter era-gates the hook on the run's tebako version;
 # the gem's parser reads both spellings forever, so the immutable
 # <= 0.16.32 lines stay publishable and auditable as-is).
-release_tooling: "v0.5.1"
+# v0.5.4: the pqc arm — tebako spec 09 §5b's dual-signature transition.
+# TEBAKO_PQC_RELEASE_SIGNING_KEY names the second key whose composite arm
+# signs <asset>.pqc.asc beside every .asc; unset, the pass is what it was.
+# (Between 0.5.1 and 0.5.4: the 5xx gateway trio under the transient
+# policy, the DLL-facet expectation honoring the adapter's declaration.)
+release_tooling: "v0.5.4"
