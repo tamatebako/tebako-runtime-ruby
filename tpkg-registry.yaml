@@ -7122,6 +7122,15 @@ payloads:
           filename: tebako-runtime-0.17.23-ruby-3.3.13-macos-x86_64.tfs.blksum.json
           sha256: 9077b8298b6e49d8739c2951b8b830afe18a87cc627eb4e5e67a2a4c6d6037f6
         abi: x86_64-darwin-23
+      x86_64-windows-ucrt:
+        artifact: tebako-runtime-0.17.23-ruby-3.3.13-windows-ucrt64
+        sha256: 542237055003c946b831af85e3630b4f2233c35e9c1ca11233230748b62ef520
+        release:
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.23
+        blksum:
+          filename: tebako-runtime-0.17.23-ruby-3.3.13-windows-ucrt64.tfs.blksum.json
+          sha256: e109e07a899eee8160a4beffea28b37d073f89486374073084cd154952bc0676
+        abi: x64-mingw-ucrt
     release:
       ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.23
   - version: 3.4.1-0.16.28
@@ -13133,5 +13142,5 @@ payloads:
         abi: x64-mingw-ucrt
     release:
       ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.23
-  default: 4.0.9-0.17.22
+  default: 4.0.9-0.17.23
   implementation: mri
