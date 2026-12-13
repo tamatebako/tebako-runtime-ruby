@@ -332,4 +332,6 @@ registry_reader_release: "v2.8.28"
 # signs <asset>.pqc.asc beside every .asc; unset, the pass is what it was.
 # (Between 0.5.1 and 0.5.4: the 5xx gateway trio under the transient
 # policy, the DLL-facet expectation honoring the adapter's declaration.)
-release_tooling: "v0.5.4"
+# v0.5.6: the signing tool comes from the newest tebako release that CARRIES it —
+# never a half-published one (v0.17.23 lost its macOS sign legs to that window).
+release_tooling: "v0.5.6"
