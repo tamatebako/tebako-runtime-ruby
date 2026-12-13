@@ -2250,6 +2250,28 @@ jobs:
             exit 1
           fi
 
+      # The SBOM stage (tebako-runtime-ruby#389, runtime-manifest MINOR
+      # 3): the exe's CycloneDX document FLOWS verbatim from the pinned
+      # link unit's release (SSOT — the factory stages it, never
+      # re-authors it); the env image's document is generated in-leg by
+      # the pinned product CLI's sbom verb (inventory mode — the design
+      # accepts the self-labeled degraded inventory). Both stage beside
+      # the payloads for the publish step below to pin (the additive
+      # sbom shard block), sidecar, and sign. The pin must be >=
+      # v2.8.102 — the scripts fail a predating pin BY NAME, never a
+      # silent skip.
+      - name: Stage the exe SBOM (flowed from the pinned link unit)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/link-unit-sbom-download.sh ${{ matrix.env.os }} ${{ matrix.env.arch }} "${{ needs.compute.outputs.link-unit-release }}" "tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}"
+
+      - name: Generate the env-image SBOM
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash ci/image-sbom.sh "runtime-packages/tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}.tfs" "${{ needs.compute.outputs.link-unit-release }}"
+
       - name: Setup Ruby (the release tooling)
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
         with:

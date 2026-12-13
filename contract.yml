@@ -334,4 +334,8 @@ registry_reader_release: "v2.8.28"
 # policy, the DLL-facet expectation honoring the adapter's declaration.)
 # v0.5.6: the signing tool comes from the newest tebako release that CARRIES it —
 # never a half-published one (v0.17.23 lost its macOS sign legs to that window).
-release_tooling: "v0.5.6"
+# v0.5.7: the publish lane carries the exe + env-image SBOMs (the additive
+# runtime-manifest MINOR 3 sbom block, the metadata-lane upload, the .sha256 +
+# signature grants, the shard-declared audit expectation) — the legs stage the
+# documents into runtime-packages/ (tebako-runtime-ruby#389).
+release_tooling: "v0.5.7"
