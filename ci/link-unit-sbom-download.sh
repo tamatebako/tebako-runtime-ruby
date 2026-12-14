@@ -15,7 +15,8 @@
 #
 # Usage: ci/link-unit-sbom-download.sh <os> <arch> <release> <stem>
 #   <stem> is the leg's package stem (tebako-runtime-<ver>-ruby-<ruby>-
-#   <host_id>); the served exe path adds .exe on windows. Skips
+#   <host_id>); the staged and served exe names both carry no ".exe"
+#   suffix. Skips
 #   (notice, exit 0) when the pin is empty (a source build has no
 #   upstream document to flow) or the platform's unit is not published
 #   (the link-unit leg source-builds it — the pin-hit script's own miss
@@ -45,9 +46,12 @@ case "$os/$arch" in
 esac
 
 exe="runtime-packages/${stem}"
-if [ "$os" = "windows" ]; then exe="${exe}.exe"; fi
+# The staged windows exe carries NO suffix — the stem itself is the file
+# (v0.17.24's windows legs taught the shape; the served release names
+# lack ".exe" too: v0.17.23's windows-ucrt64 assets). Never invent it.
+if [ ! -f "$exe" ] && [ -f "${exe}.exe" ]; then exe="${exe}.exe"; fi
 if [ ! -f "$exe" ]; then
-  echo "::error::no staged runtime executable at $exe — the SBOM stage runs after the leg's artifact download and guard"
+  echo "::error::no staged runtime executable at $exe (nor $exe.exe) — the SBOM stage runs after the leg's artifact download and guard"
   exit 65
 fi
 
