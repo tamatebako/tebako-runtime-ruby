@@ -59,12 +59,15 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
                "/* provider path */\nEVP_PKEY_new_raw_private_key_ex\n")
   end
 
-  # The pre-OpenSSL-4 openssl gem tree (ruby 3.4.1-3.4.9, gem 3.3.0/3.3.1).
+  # The pre-OpenSSL-4 openssl gem tree (ruby 3.4.1-3.4.9 gem 3.3.0/3.3.1;
+  # ruby 4.0.0-4.0.5 gem 4.0.0).
   def write_old_openssl_gem_fixture(dir, version: "3.3.1")
     FileUtils.mkdir_p(File.join(dir, "ext", "openssl", "lib", "openssl"))
     File.write(File.join(dir, "ext", "openssl", "lib", "openssl", "version.rb"),
                "module OpenSSL\n  VERSION = \"#{version}\"\nend\n")
     File.write(File.join(dir, "ext", "openssl", "ossl_pkey.c"), "old line\nmiddle\nthird old line\n")
+    File.write(File.join(dir, "ext", "openssl", "ossl_asn1.c"),
+               "old asn1 line\nmiddle asn1\nthird old asn1 line\n")
   end
 
   # A libtfs.a the DLL export fragment derives from (issue 40): one defined
@@ -640,13 +643,45 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
       write_libtfs_fixture(deps_lib_dir)
     end
 
-    it "parses the shipped patch resource into the openssl gem source set" do
-      patches = described_class.send(:parse_unified_patch,
-                                     File.read(described_class::MSYS_OPENSSL4_COMPAT_PATCH))
-      expect(patches.keys).to include("ext/openssl/ossl_pkey.c", "ext/openssl/ossl_asn1.c",
-                                      "ext/openssl/extconf.rb")
-      expect(patches.size).to be >= 25
-      expect(patches.values).to all(satisfy { |hunks| !hunks.empty? })
+    it "parses the shipped patch resources into their openssl gem source sets" do
+      compat = described_class.send(:parse_unified_patch,
+                                    File.read(described_class::MSYS_OPENSSL4_COMPAT_PATCH))
+      expect(compat.keys).to include("ext/openssl/ossl_pkey.c", "ext/openssl/ossl_asn1.c",
+                                     "ext/openssl/extconf.rb")
+      expect(compat.size).to be >= 25
+
+      compat40 = described_class.send(:parse_unified_patch,
+                                      File.read(described_class::MSYS_OPENSSL40_COMPAT_PATCH))
+      expect(compat40.keys).to include("ext/openssl/ossl_asn1.c", "ext/openssl/ossl_ssl.c",
+                                       "ext/openssl/extconf.rb")
+      expect(compat40.size).to be >= 21
+      [compat, compat40].each do |patches|
+        expect(patches.values).to all(satisfy { |hunks| !hunks.empty? })
+      end
+    end
+
+    it "applies the 4.0.0 kit's patch and is idempotent" do
+      mini40_patch = File.join(root, "mini40.patch")
+      File.write(mini40_patch, <<~PATCH)
+        --- a/ext/openssl/ossl_asn1.c\t2026-01-01
+        +++ b/ext/openssl/ossl_asn1.c\t2026-01-01
+        @@ -1,1 +1,2 @@
+         old asn1 line
+        +    if (!ASN1_BIT_STRING_set1(bstr, (uint8_t *)RSTRING_PTR(obj),
+        @@ -3,1 +3,1 @@
+        -third old asn1 line
+        +third new asn1 line
+      PATCH
+      write_old_openssl_gem_fixture(ruby_src, version: "4.0.0")
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini40_patch)
+      asn1_c = File.join(ruby_src, "ext", "openssl", "ossl_asn1.c")
+      expect(File.read(asn1_c)).to include("ASN1_BIT_STRING_set1(bstr")
+      expect(File.read(asn1_c)).to include("third new asn1 line")
+      expect(File.read(File.join(ruby_src, "ext", "openssl", "ossl_pkey.c")))
+        .to eq("old line\nmiddle\nthird old line\n")
+      once = File.read(asn1_c)
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini40_patch)
+      expect(File.read(asn1_c)).to eq(once)
     end
 
     it "applies multi-hunk patches with tracked offsets and the provider marker" do
@@ -667,7 +702,7 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
       expect(File.read(ossl_pkey_c)).to eq(once)
     end
 
-    it "skips newer bundled openssl gems (3.3.3 in ruby 3.4.10+, 4.0.x)" do
+    it "skips newer bundled openssl gems (3.3.3 in ruby 3.4.10+, 4.0.2 in ruby 4.0.6+)" do
       original = File.read(ossl_pkey_c)
       described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.4.12", "A:/t", "cc")
       expect(File.read(ossl_pkey_c)).to eq(original)
@@ -677,7 +712,7 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
       expect(File.read(ossl_pkey_c)).to eq("old line\nmiddle\nthird old line\n")
     end
 
-    it "skips older bundled openssl gems outside the 3.3.0/3.3.1 gate" do
+    it "skips bundled openssl gems outside the 3.3.0/3.3.1/4.0.0 gate" do
       write_old_openssl_gem_fixture(ruby_src, version: "3.2.0")
       described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
       expect(File.read(ossl_pkey_c)).to eq("old line\nmiddle\nthird old line\n")
@@ -696,11 +731,16 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
         .to raise_error(TebakoRuntimeBuilder::Error, /does not exist/)
     end
 
-    it "fails when ossl_pkey.c does not exist for a gated gem version" do
+    it "fails when the gated kit's marker file does not exist" do
       write_old_openssl_gem_fixture(ruby_src)
       FileUtils.rm(ossl_pkey_c)
       expect { described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.4.8", "A:/t", "cc") }
         .to raise_error(TebakoRuntimeBuilder::Error, /ossl_pkey\.c does not exist/)
+
+      write_old_openssl_gem_fixture(ruby_src, version: "4.0.0")
+      FileUtils.rm(File.join(ruby_src, "ext", "openssl", "ossl_asn1.c"))
+      expect { described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "4.0.3", "A:/t", "cc") }
+        .to raise_error(TebakoRuntimeBuilder::Error, /ossl_asn1\.c does not exist/)
     end
   end
 

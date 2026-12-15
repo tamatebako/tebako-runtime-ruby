@@ -1,0 +1,951 @@
+diff -ruN a/ext/openssl/extconf.rb b/ext/openssl/extconf.rb
+--- a/ext/openssl/extconf.rb	2026-12-16 01:50:38
++++ b/ext/openssl/extconf.rb	2026-12-16 01:50:38
+@@ -169,6 +169,9 @@
+ # added in 3.5.0
+ have_func("SSL_get0_peer_signature_name(NULL, NULL)", ssl_h)
+ 
++# added in 4.0.0
++have_func("ASN1_BIT_STRING_set1(NULL, NULL, 0, 0)", "openssl/asn1.h")
++
+ # Start of tebako patch
+ $defs.push("-DRUBY_EXPORT=1")
+ # End of tebako patch
+diff -ruN a/ext/openssl/openssl_missing.h b/ext/openssl/openssl_missing.h
+--- a/ext/openssl/openssl_missing.h	2026-12-16 01:50:38
++++ b/ext/openssl/openssl_missing.h	2026-12-16 01:50:38
+@@ -29,4 +29,27 @@
+ #  define EVP_PKEY_eq(a, b) EVP_PKEY_cmp(a, b)
+ #endif
+ 
++/* added in 4.0.0 */
++#ifndef HAVE_ASN1_BIT_STRING_SET1
++static inline int
++ASN1_BIT_STRING_set1(ASN1_BIT_STRING *bitstr, const uint8_t *data,
++                     size_t length, int unused_bits)
++{
++    if (length > INT_MAX || !ASN1_STRING_set(bitstr, data, (int)length))
++        return 0;
++    bitstr->flags &= ~(ASN1_STRING_FLAG_BITS_LEFT | 0x07);
++    bitstr->flags |= ASN1_STRING_FLAG_BITS_LEFT | unused_bits;
++    return 1;
++}
++
++static inline int
++ASN1_BIT_STRING_get_length(const ASN1_BIT_STRING *bitstr, size_t *length,
++                           int *unused_bits)
++{
++    *length = bitstr->length;
++    *unused_bits = bitstr->flags & 0x07;
++    return 1;
++}
++#endif
++
+ #endif /* _OSSL_OPENSSL_MISSING_H_ */
+diff -ruN a/ext/openssl/ossl.c b/ext/openssl/ossl.c
+--- a/ext/openssl/ossl.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl.c	2026-12-16 01:50:38
+@@ -34,7 +34,11 @@
+                        " of class ##type##");                   \
+         }                                                       \
+         x = dup(val); /* NEED TO DUP */                         \
+-        sk_##type##_push(sk, x);                                \
++        if (!sk_##type##_push(sk, x)) {                         \
++            type##_free(x);                                     \
++            sk_##type##_pop_free(sk, type##_free);              \
++            ossl_raise(eOSSLError, NULL);                       \
++        }                                                       \
+     }                                                           \
+     return (VALUE)sk;                                           \
+ }                                                               \
+@@ -523,10 +527,18 @@
+ static VALUE
+ ossl_crypto_fixed_length_secure_compare(VALUE dummy, VALUE str1, VALUE str2)
+ {
+-    const unsigned char *p1 = (const unsigned char *)StringValuePtr(str1);
+-    const unsigned char *p2 = (const unsigned char *)StringValuePtr(str2);
+-    long len1 = RSTRING_LEN(str1);
+-    long len2 = RSTRING_LEN(str2);
++    const unsigned char *p1;
++    const unsigned char *p2;
++    long len1;
++    long len2;
++
++    StringValue(str1);
++    StringValue(str2);
++
++    p1 = (const unsigned char *)RSTRING_PTR(str1);
++    p2 = (const unsigned char *)RSTRING_PTR(str2);
++    len1 = RSTRING_LEN(str1);
++    len2 = RSTRING_LEN(str2);
+ 
+     if (len1 != len2) {
+         ossl_raise(rb_eArgError, "inputs must be of equal length");
+diff -ruN a/ext/openssl/ossl_asn1.c b/ext/openssl/ossl_asn1.c
+--- a/ext/openssl/ossl_asn1.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_asn1.c	2026-12-16 01:50:38
+@@ -130,15 +130,17 @@
+     if (!ai) {
+         ossl_raise(rb_eTypeError, "ASN1_INTEGER is NULL!");
+     }
++
++    num = ossl_bn_new(BN_value_one());
++    bn = GetBNPtr(num);
++
+     if (ASN1_STRING_type(ai) == V_ASN1_ENUMERATED)
+-        bn = ASN1_ENUMERATED_to_BN(ai, NULL);
++        bn = ASN1_ENUMERATED_to_BN(ai, bn);
+     else
+-        bn = ASN1_INTEGER_to_BN(ai, NULL);
++        bn = ASN1_INTEGER_to_BN(ai, bn);
+ 
+     if (!bn)
+         ossl_raise(eOSSLError, NULL);
+-    num = ossl_bn_new(bn);
+-    BN_free(bn);
+ 
+     return num;
+ }
+@@ -226,7 +228,7 @@
+ }
+ 
+ static ASN1_BIT_STRING*
+-obj_to_asn1bstr(VALUE obj, long unused_bits)
++obj_to_asn1bstr(VALUE obj, int unused_bits)
+ {
+     ASN1_BIT_STRING *bstr;
+ 
+@@ -234,11 +236,11 @@
+         ossl_raise(eASN1Error, "unused_bits for a bitstring value must be in "\
+                    "the range 0 to 7");
+     StringValue(obj);
+-    if(!(bstr = ASN1_BIT_STRING_new()))
+-        ossl_raise(eASN1Error, NULL);
+-    ASN1_BIT_STRING_set(bstr, (unsigned char *)RSTRING_PTR(obj), RSTRING_LENINT(obj));
+-    bstr->flags &= ~(ASN1_STRING_FLAG_BITS_LEFT|0x07); /* clear */
+-    bstr->flags |= ASN1_STRING_FLAG_BITS_LEFT | unused_bits;
++    if (!(bstr = ASN1_BIT_STRING_new()))
++        ossl_raise(eASN1Error, "ASN1_BIT_STRING_new");
++    if (!ASN1_BIT_STRING_set1(bstr, (uint8_t *)RSTRING_PTR(obj),
++                              RSTRING_LEN(obj), unused_bits))
++        ossl_raise(eASN1Error, "ASN1_BIT_STRING_set1");
+ 
+     return bstr;
+ }
+@@ -362,22 +364,25 @@
+ }
+ 
+ static VALUE
+-decode_bstr(unsigned char* der, long length, long *unused_bits)
++decode_bstr(unsigned char* der, long length, int *unused_bits)
+ {
+     ASN1_BIT_STRING *bstr;
+     const unsigned char *p;
+-    long len;
++    size_t len;
+     VALUE ret;
++    int state;
+ 
+     p = der;
+-    if(!(bstr = d2i_ASN1_BIT_STRING(NULL, &p, length)))
+-        ossl_raise(eASN1Error, NULL);
+-    len = bstr->length;
+-    *unused_bits = 0;
+-    if(bstr->flags & ASN1_STRING_FLAG_BITS_LEFT)
+-        *unused_bits = bstr->flags & 0x07;
+-    ret = rb_str_new((const char *)bstr->data, len);
++    if (!(bstr = d2i_ASN1_BIT_STRING(NULL, &p, length)))
++        ossl_raise(eASN1Error, "d2i_ASN1_BIT_STRING");
++    if (!ASN1_BIT_STRING_get_length(bstr, &len, unused_bits)) {
++        ASN1_BIT_STRING_free(bstr);
++        ossl_raise(eASN1Error, "ASN1_BIT_STRING_get_length");
++    }
++    ret = ossl_str_new((const char *)ASN1_STRING_get0_data(bstr), len, &state);
+     ASN1_BIT_STRING_free(bstr);
++    if (state)
++        rb_jump_tag(state);
+ 
+     return ret;
+ }
+@@ -761,7 +766,7 @@
+ {
+     VALUE value, asn1data;
+     unsigned char *p;
+-    long flag = 0;
++    int flag = 0;
+ 
+     p = *pp;
+ 
+@@ -818,7 +823,7 @@
+         asn1data = rb_obj_alloc(klass);
+         ossl_asn1_initialize(4, args, asn1data);
+         if(tag == V_ASN1_BIT_STRING){
+-            rb_ivar_set(asn1data, sivUNUSED_BITS, LONG2NUM(flag));
++            rb_ivar_set(asn1data, sivUNUSED_BITS, INT2NUM(flag));
+         }
+     }
+     else {
+diff -ruN a/ext/openssl/ossl_bio.c b/ext/openssl/ossl_bio.c
+--- a/ext/openssl/ossl_bio.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_bio.c	2026-12-16 01:50:38
+@@ -32,7 +32,11 @@
+     int state;
+     BUF_MEM *buf;
+ 
+-    BIO_get_mem_ptr(bio, &buf);
++    if (BIO_get_mem_ptr(bio, &buf) <= 0) {
++        BIO_free(bio);
++        ossl_raise(eOSSLError, "BIO_get_mem_ptr");
++    }
++
+     ret = ossl_str_new(buf->data, buf->length, &state);
+     BIO_free(bio);
+     if (state)
+diff -ruN a/ext/openssl/ossl_cipher.c b/ext/openssl/ossl_cipher.c
+--- a/ext/openssl/ossl_cipher.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_cipher.c	2026-12-16 01:50:38
+@@ -401,9 +401,9 @@
+     }
+     out_len = in_len + EVP_MAX_BLOCK_LENGTH;
+ 
+-    if (NIL_P(str)) {
+-        str = rb_str_new(0, out_len);
+-    } else {
++    if (NIL_P(str))
++        str = rb_str_buf_new(out_len);
++    else {
+         StringValue(str);
+         if ((long)rb_str_capacity(str) >= out_len)
+             rb_str_modify(str);
+@@ -411,9 +411,9 @@
+             rb_str_modify_expand(str, out_len - RSTRING_LEN(str));
+     }
+ 
+-    if (!ossl_cipher_update_long(ctx, (unsigned char *)RSTRING_PTR(str), &out_len, in, in_len))
+-        ossl_raise(eCipherError, NULL);
+-    assert(out_len <= RSTRING_LEN(str));
++    if (!ossl_cipher_update_long(ctx, (unsigned char *)RSTRING_PTR(str),
++                                 &out_len, in, in_len))
++        ossl_raise(eCipherError, "EVP_CipherUpdate");
+     rb_str_set_len(str, out_len);
+ 
+     return str;
+@@ -456,7 +456,6 @@
+             ossl_raise(eCipherError, "cipher final failed");
+         }
+     }
+-    assert(out_len <= RSTRING_LEN(str));
+     rb_str_set_len(str, out_len);
+ 
+     return str;
+diff -ruN a/ext/openssl/ossl_ocsp.c b/ext/openssl/ossl_ocsp.c
+--- a/ext/openssl/ossl_ocsp.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_ocsp.c	2026-12-16 01:50:38
+@@ -905,8 +905,8 @@
+     int count = OCSP_resp_count(bs);
+     for (int i = 0; i < count; i++) {
+         OCSP_SINGLERESP *single = OCSP_resp_get0(bs, i);
+-        ASN1_TIME *revtime, *thisupd, *nextupd;
+-        int reason;
++        ASN1_TIME *revtime = NULL, *thisupd = NULL, *nextupd = NULL;
++        int reason = -1;
+ 
+         int status = OCSP_single_get0_status(single, &reason, &revtime, &thisupd, &nextupd);
+         if (status < 0)
+@@ -922,7 +922,7 @@
+         VALUE ext = rb_ary_new();
+         int ext_count = OCSP_SINGLERESP_get_ext_count(single);
+         for (int j = 0; j < ext_count; j++) {
+-            X509_EXTENSION *x509ext = OCSP_SINGLERESP_get_ext(single, j);
++            const X509_EXTENSION *x509ext = OCSP_SINGLERESP_get_ext(single, j);
+             rb_ary_push(ext, ossl_x509ext_new(x509ext));
+         }
+         rb_ary_push(ary, ext);
+@@ -1341,7 +1341,6 @@
+ ossl_ocspsres_get_extensions(VALUE self)
+ {
+     OCSP_SINGLERESP *sres;
+-    X509_EXTENSION *ext;
+     int count, i;
+     VALUE ary;
+ 
+@@ -1350,7 +1349,7 @@
+     count = OCSP_SINGLERESP_get_ext_count(sres);
+     ary = rb_ary_new2(count);
+     for (i = 0; i < count; i++) {
+-        ext = OCSP_SINGLERESP_get_ext(sres, i);
++        const X509_EXTENSION *ext = OCSP_SINGLERESP_get_ext(sres, i);
+         rb_ary_push(ary, ossl_x509ext_new(ext)); /* will dup */
+     }
+ 
+diff -ruN a/ext/openssl/ossl_pkcs7.c b/ext/openssl/ossl_pkcs7.c
+--- a/ext/openssl/ossl_pkcs7.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_pkcs7.c	2026-12-16 01:50:38
+@@ -1010,7 +1010,7 @@
+ ossl_pkcs7si_get_signed_time(VALUE self)
+ {
+     PKCS7_SIGNER_INFO *p7si;
+-    ASN1_TYPE *asn1obj;
++    const ASN1_TYPE *asn1obj;
+ 
+     GetPKCS7si(self, p7si);
+ 
+diff -ruN a/ext/openssl/ossl_pkey.h b/ext/openssl/ossl_pkey.h
+--- a/ext/openssl/ossl_pkey.h	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_pkey.h	2026-12-16 01:50:38
+@@ -71,7 +71,6 @@
+  * EC
+  */
+ extern VALUE cEC;
+-VALUE ossl_ec_new(EVP_PKEY *);
+ void Init_ossl_ec(void);
+ 
+ #define OSSL_PKEY_BN_DEF_GETTER0(_keytype, _type, _name, _get)          \
+diff -ruN a/ext/openssl/ossl_pkey_ec.c b/ext/openssl/ossl_pkey_ec.c
+--- a/ext/openssl/ossl_pkey_ec.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_pkey_ec.c	2026-12-16 01:50:38
+@@ -702,7 +702,7 @@
+ 
+         break;
+       default:
+-        ossl_raise(rb_eArgError, "wrong number of arguments");
++        ossl_raise(rb_eArgError, "wrong number of arguments (given %d, expected 1 or 4)", argc);
+     }
+ 
+     ASSUME(group);
+diff -ruN a/ext/openssl/ossl_ssl.c b/ext/openssl/ossl_ssl.c
+--- a/ext/openssl/ossl_ssl.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_ssl.c	2026-12-16 01:50:38
+@@ -47,7 +47,7 @@
+           id_i_session_remove_cb, id_i_npn_select_cb, id_i_npn_protocols,
+           id_i_alpn_select_cb, id_i_alpn_protocols, id_i_servername_cb,
+           id_i_verify_hostname, id_i_keylog_cb, id_i_tmp_dh_callback;
+-static ID id_i_io, id_i_context, id_i_hostname;
++static ID id_i_io, id_i_context, id_i_hostname, id_i_sync_close;
+ 
+ static int ossl_ssl_ex_ptr_idx;
+ static int ossl_sslctx_ex_ptr_idx;
+@@ -1590,32 +1590,31 @@
+ }
+ 
+ static VALUE
+-peer_ip_address(VALUE self)
++peer_ip_address(VALUE io)
+ {
+-    VALUE remote_address = rb_funcall(rb_attr_get(self, id_i_io), rb_intern("remote_address"), 0);
++    VALUE remote_address = rb_funcall(io, rb_intern("remote_address"), 0);
+ 
+     return rb_funcall(remote_address, rb_intern("inspect_sockaddr"), 0);
+ }
+ 
+ static VALUE
+-fallback_peer_ip_address(VALUE self, VALUE args)
++fallback_peer_ip_address(VALUE self, VALUE exc)
+ {
+     return rb_str_new_cstr("(null)");
+ }
+ 
+ static VALUE
+-peeraddr_ip_str(VALUE self)
++peeraddr_ip_str(VALUE io)
+ {
+-    VALUE rb_mErrno = rb_const_get(rb_cObject, rb_intern("Errno"));
+-    VALUE rb_eSystemCallError = rb_const_get(rb_mErrno, rb_intern("SystemCallError"));
+-
+-    return rb_rescue2(peer_ip_address, self, fallback_peer_ip_address, (VALUE)0, rb_eSystemCallError, NULL);
++    return rb_rescue2(peer_ip_address, io, fallback_peer_ip_address, Qnil,
++                      rb_eSystemCallError, (VALUE)0);
+ }
+ 
+ /*
+  * call-seq:
+  *    SSLSocket.new(io) => aSSLSocket
+  *    SSLSocket.new(io, ctx) => aSSLSocket
++ *    SSLSocket.new(io, ctx, sync_close:) => aSSLSocket
+  *
+  * Creates a new SSL socket from _io_ which must be a real IO object (not an
+  * IO-like object that responds to read/write).
+@@ -1623,6 +1622,10 @@
+  * If _ctx_ is provided the SSL Sockets initial params will be taken from
+  * the context.
+  *
++ * The optional _sync_close_ keyword parameter sets the _sync_close_ instance
++ * variable. Setting this to +true+ will cause the underlying socket to be
++ * closed when the SSL/TLS connection is shut down.
++ *
+  * The OpenSSL::Buffering module provides additional IO methods.
+  *
+  * This method will freeze the SSLContext if one is provided;
+@@ -1631,6 +1634,10 @@
+ static VALUE
+ ossl_ssl_initialize(int argc, VALUE *argv, VALUE self)
+ {
++    static ID kw_ids[1];
++    VALUE kw_args[1];
++    VALUE opts;
++
+     VALUE io, v_ctx;
+     SSL *ssl;
+     SSL_CTX *ctx;
+@@ -1639,9 +1646,18 @@
+     if (ssl)
+         ossl_raise(eSSLError, "SSL already initialized");
+ 
+-    if (rb_scan_args(argc, argv, "11", &io, &v_ctx) == 1)
++    if (rb_scan_args(argc, argv, "11:", &io, &v_ctx, &opts) == 1)
+         v_ctx = rb_funcall(cSSLContext, rb_intern("new"), 0);
+ 
++    if (!kw_ids[0]) {
++        kw_ids[0] = rb_intern_const("sync_close");
++    }
++
++    rb_get_kwargs(opts, kw_ids, 0, 1, kw_args);
++    if (kw_args[0] != Qundef) {
++        rb_ivar_set(self, id_i_sync_close, kw_args[0]);
++    }
++
+     GetSSLCTX(v_ctx, ctx);
+     rb_ivar_set(self, id_i_context, v_ctx);
+     ossl_sslctx_setup(v_ctx);
+@@ -1696,11 +1712,15 @@
+     return Qtrue;
+ }
+ 
++static int
++errno_mapped(void)
++{
+ #ifdef _WIN32
+-#define ssl_get_error(ssl, ret) (errno = rb_w32_map_errno(WSAGetLastError()), SSL_get_error((ssl), (ret)))
++    return rb_w32_map_errno(WSAGetLastError());
+ #else
+-#define ssl_get_error(ssl, ret) SSL_get_error((ssl), (ret))
++    return errno;
+ #endif
++}
+ 
+ static void
+ write_would_block(int nonblock)
+@@ -1741,13 +1761,13 @@
+ io_wait_writable(VALUE io)
+ {
+ #ifdef HAVE_RB_IO_MAYBE_WAIT
+-    if (!rb_io_maybe_wait_writable(errno, io, RUBY_IO_TIMEOUT_DEFAULT)) {
++    if (!rb_io_wait(io, INT2NUM(RUBY_IO_WRITABLE), RUBY_IO_TIMEOUT_DEFAULT)) {
+         rb_raise(IO_TIMEOUT_ERROR, "Timed out while waiting to become writable!");
+     }
+ #else
+     rb_io_t *fptr;
+     GetOpenFile(io, fptr);
+-    rb_io_wait_writable(fptr->fd);
++    rb_thread_fd_writable(fptr->fd);
+ #endif
+ }
+ 
+@@ -1755,13 +1775,13 @@
+ io_wait_readable(VALUE io)
+ {
+ #ifdef HAVE_RB_IO_MAYBE_WAIT
+-    if (!rb_io_maybe_wait_readable(errno, io, RUBY_IO_TIMEOUT_DEFAULT)) {
++    if (!rb_io_wait(io, INT2NUM(RUBY_IO_READABLE), RUBY_IO_TIMEOUT_DEFAULT)) {
+         rb_raise(IO_TIMEOUT_ERROR, "Timed out while waiting to become readable!");
+     }
+ #else
+     rb_io_t *fptr;
+     GetOpenFile(io, fptr);
+-    rb_io_wait_readable(fptr->fd);
++    rb_thread_wait_fd(fptr->fd);
+ #endif
+ }
+ 
+@@ -1769,7 +1789,6 @@
+ ossl_start_ssl(VALUE self, int (*func)(SSL *), const char *funcname, VALUE opts)
+ {
+     SSL *ssl;
+-    int ret, ret2;
+     VALUE cb_state;
+     int nonblock = opts != Qfalse;
+ 
+@@ -1779,7 +1798,8 @@
+ 
+     VALUE io = rb_attr_get(self, id_i_io);
+     for (;;) {
+-        ret = func(ssl);
++        int ret = func(ssl);
++        int saved_errno = errno_mapped();
+ 
+         cb_state = rb_attr_get(self, ID_callback_state);
+         if (!NIL_P(cb_state)) {
+@@ -1791,7 +1811,8 @@
+         if (ret > 0)
+             break;
+ 
+-        switch ((ret2 = ssl_get_error(ssl, ret))) {
++        int code = SSL_get_error(ssl, ret);
++        switch (code) {
+           case SSL_ERROR_WANT_WRITE:
+             if (no_exception_p(opts)) { return sym_wait_writable; }
+             write_would_block(nonblock);
+@@ -1805,10 +1826,11 @@
+           case SSL_ERROR_SYSCALL:
+ #ifdef __APPLE__
+             /* See ossl_ssl_write_internal() */
+-            if (errno == EPROTOTYPE)
++            if (saved_errno == EPROTOTYPE)
+                 continue;
+ #endif
+-            if (errno) rb_sys_fail(funcname);
++            if (saved_errno)
++                rb_exc_raise(rb_syserr_new(saved_errno, funcname));
+             /* fallthrough */
+           default: {
+               VALUE error_append = Qnil;
+@@ -1829,10 +1851,10 @@
+               ossl_raise(eSSLError,
+                          "%s%s returned=%d errno=%d peeraddr=%"PRIsVALUE" state=%s%"PRIsVALUE,
+                          funcname,
+-                         ret2 == SSL_ERROR_SYSCALL ? " SYSCALL" : "",
+-                         ret2,
+-                         errno,
+-                         peeraddr_ip_str(self),
++                         code == SSL_ERROR_SYSCALL ? " SYSCALL" : "",
++                         code,
++                         saved_errno,
++                         peeraddr_ip_str(io),
+                          SSL_state_string_long(ssl),
+                          error_append);
+           }
+@@ -1974,6 +1996,7 @@
+     for (;;) {
+         rb_str_locktmp(str);
+         int nread = SSL_read(ssl, RSTRING_PTR(str), ilen);
++        int saved_errno = errno_mapped();
+         rb_str_unlocktmp(str);
+ 
+         cb_state = rb_attr_get(self, ID_callback_state);
+@@ -1983,7 +2006,7 @@
+             rb_jump_tag(NUM2INT(cb_state));
+         }
+ 
+-        switch (ssl_get_error(ssl, nread)) {
++        switch (SSL_get_error(ssl, nread)) {
+           case SSL_ERROR_NONE:
+             rb_str_set_len(str, nread);
+             return str;
+@@ -2006,8 +2029,8 @@
+             break;
+           case SSL_ERROR_SYSCALL:
+             if (!ERR_peek_error()) {
+-                if (errno)
+-                    rb_sys_fail(0);
++                if (saved_errno)
++                    rb_exc_raise(rb_syserr_new(saved_errno, "SSL_read"));
+                 else {
+                     /*
+                      * The underlying BIO returned 0. This is actually a
+@@ -2092,6 +2115,7 @@
+ 
+     for (;;) {
+         int nwritten = SSL_write(ssl, RSTRING_PTR(str), num);
++        int saved_errno = errno_mapped();
+ 
+         cb_state = rb_attr_get(self, ID_callback_state);
+         if (!NIL_P(cb_state)) {
+@@ -2100,7 +2124,7 @@
+             rb_jump_tag(NUM2INT(cb_state));
+         }
+ 
+-        switch (ssl_get_error(ssl, nwritten)) {
++        switch (SSL_get_error(ssl, nwritten)) {
+           case SSL_ERROR_NONE:
+             return INT2NUM(nwritten);
+           case SSL_ERROR_WANT_WRITE:
+@@ -2121,10 +2145,11 @@
+              * make the error handling in line with the socket library.
+              * [Bug #14713] https://bugs.ruby-lang.org/issues/14713
+              */
+-            if (errno == EPROTOTYPE)
++            if (saved_errno == EPROTOTYPE)
+                 continue;
+ #endif
+-            if (errno) rb_sys_fail(0);
++            if (saved_errno)
++                rb_exc_raise(rb_syserr_new(saved_errno, "SSL_write"));
+             /* fallthrough */
+           default:
+             ossl_raise(eSSLError, "SSL_write");
+@@ -3300,5 +3325,6 @@
+     DefIVarID(io);
+     DefIVarID(context);
+     DefIVarID(hostname);
++    DefIVarID(sync_close);
+ #endif /* !defined(OPENSSL_NO_SOCK) */
+ }
+diff -ruN a/ext/openssl/ossl_ts.c b/ext/openssl/ossl_ts.c
+--- a/ext/openssl/ossl_ts.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_ts.c	2026-12-16 01:50:38
+@@ -706,7 +706,7 @@
+     TS_RESP *resp;
+     PKCS7 *p7;
+     PKCS7_SIGNER_INFO *ts_info;
+-    X509 *cert;
++    const X509 *cert;
+ 
+     GetTSResponse(self, resp);
+     if (!(p7 = TS_RESP_get_token(resp)))
+diff -ruN a/ext/openssl/ossl_x509.h b/ext/openssl/ossl_x509.h
+--- a/ext/openssl/ossl_x509.h	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509.h	2026-12-16 01:50:38
+@@ -29,7 +29,7 @@
+  */
+ extern VALUE cX509Attr;
+ 
+-VALUE ossl_x509attr_new(X509_ATTRIBUTE *);
++VALUE ossl_x509attr_new(const X509_ATTRIBUTE *);
+ X509_ATTRIBUTE *GetX509AttrPtr(VALUE);
+ void Init_ossl_x509attr(void);
+ 
+@@ -38,7 +38,7 @@
+  */
+ extern VALUE cX509Cert;
+ 
+-VALUE ossl_x509_new(X509 *);
++VALUE ossl_x509_new(const X509 *);
+ X509 *GetX509CertPtr(VALUE);
+ X509 *DupX509CertPtr(VALUE);
+ void Init_ossl_x509cert(void);
+@@ -46,7 +46,7 @@
+ /*
+  * X509CRL
+  */
+-VALUE ossl_x509crl_new(X509_CRL *);
++VALUE ossl_x509crl_new(const X509_CRL *);
+ X509_CRL *GetX509CRLPtr(VALUE);
+ void Init_ossl_x509crl(void);
+ 
+@@ -55,14 +55,14 @@
+  */
+ extern VALUE cX509Ext;
+ 
+-VALUE ossl_x509ext_new(X509_EXTENSION *);
++VALUE ossl_x509ext_new(const X509_EXTENSION *);
+ X509_EXTENSION *GetX509ExtPtr(VALUE);
+ void Init_ossl_x509ext(void);
+ 
+ /*
+  * X509Name
+  */
+-VALUE ossl_x509name_new(X509_NAME *);
++VALUE ossl_x509name_new(const X509_NAME *);
+ X509_NAME *GetX509NamePtr(VALUE);
+ void Init_ossl_x509name(void);
+ 
+@@ -77,7 +77,7 @@
+  */
+ extern VALUE cX509Rev;
+ 
+-VALUE ossl_x509revoked_new(X509_REVOKED *);
++VALUE ossl_x509revoked_new(const X509_REVOKED *);
+ X509_REVOKED *DupX509RevokedPtr(VALUE);
+ void Init_ossl_x509revoked(void);
+ 
+diff -ruN a/ext/openssl/ossl_x509attr.c b/ext/openssl/ossl_x509attr.c
+--- a/ext/openssl/ossl_x509attr.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509attr.c	2026-12-16 01:50:38
+@@ -48,13 +48,14 @@
+  * Public
+  */
+ VALUE
+-ossl_x509attr_new(X509_ATTRIBUTE *attr)
++ossl_x509attr_new(const X509_ATTRIBUTE *attr)
+ {
+     X509_ATTRIBUTE *new;
+     VALUE obj;
+ 
+     obj = NewX509Attr(cX509Attr);
+-    new = X509_ATTRIBUTE_dup(attr);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    new = X509_ATTRIBUTE_dup((X509_ATTRIBUTE *)attr);
+     if (!new)
+         ossl_raise(eX509AttrError, "X509_ATTRIBUTE_dup");
+     SetX509Attr(obj, new);
+@@ -196,7 +197,7 @@
+         ossl_raise(eX509AttrError, "attribute value must be ASN1::Set");
+ 
+     if (X509_ATTRIBUTE_count(attr)) { /* populated, reset first */
+-        ASN1_OBJECT *obj = X509_ATTRIBUTE_get0_object(attr);
++        const ASN1_OBJECT *obj = X509_ATTRIBUTE_get0_object(attr);
+         X509_ATTRIBUTE *new_attr = X509_ATTRIBUTE_create_by_OBJ(NULL, obj, 0, NULL, -1);
+         if (!new_attr) {
+             sk_ASN1_TYPE_pop_free(sk, ASN1_TYPE_free);
+@@ -240,7 +241,7 @@
+ 
+     count = X509_ATTRIBUTE_count(attr);
+     for (i = 0; i < count; i++)
+-        sk_ASN1_TYPE_push(sk, X509_ATTRIBUTE_get0_type(attr, i));
++        sk_ASN1_TYPE_push(sk, (ASN1_TYPE *)X509_ATTRIBUTE_get0_type(attr, i));
+ 
+     if ((len = i2d_ASN1_SET_ANY(sk, NULL)) <= 0) {
+         sk_ASN1_TYPE_free(sk);
+diff -ruN a/ext/openssl/ossl_x509cert.c b/ext/openssl/ossl_x509cert.c
+--- a/ext/openssl/ossl_x509cert.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509cert.c	2026-12-16 01:50:38
+@@ -48,13 +48,14 @@
+  * Public
+  */
+ VALUE
+-ossl_x509_new(X509 *x509)
++ossl_x509_new(const X509 *x509)
+ {
+     X509 *new;
+     VALUE obj;
+ 
+     obj = NewX509(cX509Cert);
+-    new = X509_dup(x509);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    new = X509_dup((X509 *)x509);
+     if (!new)
+         ossl_raise(eX509CertError, "X509_dup");
+     SetX509(obj, new);
+@@ -345,7 +346,7 @@
+ ossl_x509_get_subject(VALUE self)
+ {
+     X509 *x509;
+-    X509_NAME *name;
++    const X509_NAME *name;
+ 
+     GetX509(self, x509);
+     if (!(name = X509_get_subject_name(x509))) { /* NO DUP - don't free! */
+@@ -380,7 +381,7 @@
+ ossl_x509_get_issuer(VALUE self)
+ {
+     X509 *x509;
+-    X509_NAME *name;
++    const X509_NAME *name;
+ 
+     GetX509(self, x509);
+     if(!(name = X509_get_issuer_name(x509))) { /* NO DUP - don't free! */
+@@ -603,14 +604,13 @@
+ {
+     X509 *x509;
+     int count, i;
+-    X509_EXTENSION *ext;
+     VALUE ary;
+ 
+     GetX509(self, x509);
+     count = X509_get_ext_count(x509);
+     ary = rb_ary_new_capa(count);
+     for (i=0; i<count; i++) {
+-        ext = X509_get_ext(x509, i); /* NO DUP - don't free! */
++        const X509_EXTENSION *ext = X509_get_ext(x509, i);
+         rb_ary_push(ary, ossl_x509ext_new(ext));
+     }
+ 
+diff -ruN a/ext/openssl/ossl_x509crl.c b/ext/openssl/ossl_x509crl.c
+--- a/ext/openssl/ossl_x509crl.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509crl.c	2026-12-16 01:50:38
+@@ -58,13 +58,14 @@
+ }
+ 
+ VALUE
+-ossl_x509crl_new(X509_CRL *crl)
++ossl_x509crl_new(const X509_CRL *crl)
+ {
+     X509_CRL *tmp;
+     VALUE obj;
+ 
+     obj = NewX509CRL(cX509CRL);
+-    tmp = X509_CRL_dup(crl);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    tmp = X509_CRL_dup((X509_CRL *)crl);
+     if (!tmp)
+         ossl_raise(eX509CRLError, "X509_CRL_dup");
+     SetX509CRL(obj, tmp);
+@@ -289,7 +290,7 @@
+     num = sk_X509_REVOKED_num(sk);
+     ary = rb_ary_new_capa(num);
+     for(i=0; i<num; i++) {
+-        X509_REVOKED *rev = sk_X509_REVOKED_value(sk, i);
++        const X509_REVOKED *rev = sk_X509_REVOKED_value(sk, i);
+         rb_ary_push(ary, ossl_x509revoked_new(rev));
+     }
+ 
+@@ -443,14 +444,13 @@
+ {
+     X509_CRL *crl;
+     int count, i;
+-    X509_EXTENSION *ext;
+     VALUE ary;
+ 
+     GetX509CRL(self, crl);
+     count = X509_CRL_get_ext_count(crl);
+     ary = rb_ary_new_capa(count);
+     for (i=0; i<count; i++) {
+-        ext = X509_CRL_get_ext(crl, i); /* NO DUP - don't free! */
++        const X509_EXTENSION *ext = X509_CRL_get_ext(crl, i);
+         rb_ary_push(ary, ossl_x509ext_new(ext));
+     }
+ 
+diff -ruN a/ext/openssl/ossl_x509ext.c b/ext/openssl/ossl_x509ext.c
+--- a/ext/openssl/ossl_x509ext.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509ext.c	2026-12-16 01:50:38
+@@ -62,13 +62,14 @@
+  * Public
+  */
+ VALUE
+-ossl_x509ext_new(X509_EXTENSION *ext)
++ossl_x509ext_new(const X509_EXTENSION *ext)
+ {
+     X509_EXTENSION *new;
+     VALUE obj;
+ 
+     obj = NewX509Ext(cX509Ext);
+-    new = X509_EXTENSION_dup(ext);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    new = X509_EXTENSION_dup((X509_EXTENSION *)ext);
+     if (!new)
+         ossl_raise(eX509ExtError, "X509_EXTENSION_dup");
+     SetX509Ext(obj, new);
+@@ -338,12 +339,20 @@
+     GetX509Ext(self, ext);
+     data = ossl_to_der_if_possible(data);
+     StringValue(data);
+-    asn1s = X509_EXTENSION_get_data(ext);
+ 
++    asn1s = ASN1_OCTET_STRING_new();
++    if (!asn1s)
++        ossl_raise(eX509ExtError, "ASN1_OCTET_STRING_new");
+     if (!ASN1_OCTET_STRING_set(asn1s, (unsigned char *)RSTRING_PTR(data),
+                                RSTRING_LENINT(data))) {
++        ASN1_OCTET_STRING_free(asn1s);
+         ossl_raise(eX509ExtError, "ASN1_OCTET_STRING_set");
+     }
++    if (!X509_EXTENSION_set_data(ext, asn1s)) {
++        ASN1_OCTET_STRING_free(asn1s);
++        ossl_raise(eX509ExtError, "X509_EXTENSION_set_data");
++    }
++    ASN1_OCTET_STRING_free(asn1s);
+ 
+     return data;
+ }
+@@ -386,7 +395,7 @@
+     if (!(out = BIO_new(BIO_s_mem())))
+         ossl_raise(eX509ExtError, NULL);
+     if (!X509V3_EXT_print(out, ext, 0, 0))
+-        ASN1_STRING_print(out, (ASN1_STRING *)X509_EXTENSION_get_data(ext));
++        ASN1_STRING_print(out, X509_EXTENSION_get_data(ext));
+     ret = ossl_membio2str(out);
+ 
+     return ret;
+@@ -396,7 +405,7 @@
+ ossl_x509ext_get_value_der(VALUE obj)
+ {
+     X509_EXTENSION *ext;
+-    ASN1_OCTET_STRING *value;
++    const ASN1_OCTET_STRING *value;
+ 
+     GetX509Ext(obj, ext);
+     if ((value = X509_EXTENSION_get_data(ext)) == NULL)
+diff -ruN a/ext/openssl/ossl_x509name.c b/ext/openssl/ossl_x509name.c
+--- a/ext/openssl/ossl_x509name.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509name.c	2026-12-16 01:50:38
+@@ -53,13 +53,14 @@
+  * Public
+  */
+ VALUE
+-ossl_x509name_new(X509_NAME *name)
++ossl_x509name_new(const X509_NAME *name)
+ {
+     X509_NAME *new;
+     VALUE obj;
+ 
+     obj = NewX509Name(cX509Name);
+-    new = X509_NAME_dup(name);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    new = X509_NAME_dup((X509_NAME *)name);
+     if (!new)
+         ossl_raise(eX509NameError, "X509_NAME_dup");
+     SetX509Name(obj, new);
+diff -ruN a/ext/openssl/ossl_x509req.c b/ext/openssl/ossl_x509req.c
+--- a/ext/openssl/ossl_x509req.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509req.c	2026-12-16 01:50:38
+@@ -231,7 +231,7 @@
+ ossl_x509req_get_subject(VALUE self)
+ {
+     X509_REQ *req;
+-    X509_NAME *name;
++    const X509_NAME *name;
+ 
+     GetX509Req(self, req);
+     if (!(name = X509_REQ_get_subject_name(req))) { /* NO DUP - don't free */
+@@ -351,7 +351,7 @@
+ {
+     X509_REQ *req;
+     int count, i;
+-    X509_ATTRIBUTE *attr;
++    const X509_ATTRIBUTE *attr;
+     VALUE ary;
+ 
+     GetX509Req(self, req);
+diff -ruN a/ext/openssl/ossl_x509revoked.c b/ext/openssl/ossl_x509revoked.c
+--- a/ext/openssl/ossl_x509revoked.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509revoked.c	2026-12-16 01:50:38
+@@ -48,13 +48,14 @@
+  * PUBLIC
+  */
+ VALUE
+-ossl_x509revoked_new(X509_REVOKED *rev)
++ossl_x509revoked_new(const X509_REVOKED *rev)
+ {
+     X509_REVOKED *new;
+     VALUE obj;
+ 
+     obj = NewX509Rev(cX509Rev);
+-    new = X509_REVOKED_dup(rev);
++    /* OpenSSL 1.1.1 takes a non-const pointer */
++    new = X509_REVOKED_dup((X509_REVOKED *)rev);
+     if (!new)
+         ossl_raise(eX509RevError, "X509_REVOKED_dup");
+     SetX509Rev(obj, new);
+@@ -185,7 +186,7 @@
+ {
+     X509_REVOKED *rev;
+     int count, i;
+-    X509_EXTENSION *ext;
++    const X509_EXTENSION *ext;
+     VALUE ary;
+ 
+     GetX509Rev(self, rev);
+diff -ruN a/ext/openssl/ossl_x509store.c b/ext/openssl/ossl_x509store.c
+--- a/ext/openssl/ossl_x509store.c	2026-12-16 01:50:38
++++ b/ext/openssl/ossl_x509store.c	2026-12-16 01:50:38
+@@ -512,10 +512,8 @@
+ ossl_x509stctx_free(void *ptr)
+ {
+     X509_STORE_CTX *ctx = ptr;
+-    if (X509_STORE_CTX_get0_untrusted(ctx))
+-        sk_X509_pop_free(X509_STORE_CTX_get0_untrusted(ctx), X509_free);
+-    if (X509_STORE_CTX_get0_cert(ctx))
+-        X509_free(X509_STORE_CTX_get0_cert(ctx));
++    sk_X509_pop_free(X509_STORE_CTX_get0_untrusted(ctx), X509_free);
++    X509_free((X509 *)X509_STORE_CTX_get0_cert(ctx));
+     X509_STORE_CTX_free(ctx);
+ }
+ 
+@@ -736,7 +734,7 @@
+ ossl_x509stctx_get_curr_cert(VALUE self)
+ {
+     X509_STORE_CTX *ctx;
+-    X509 *x509;
++    const X509 *x509;
+ 
+     GetX509StCtx(self, ctx);
+     x509 = X509_STORE_CTX_get_current_cert(ctx);
+@@ -758,7 +756,7 @@
+ ossl_x509stctx_get_curr_crl(VALUE self)
+ {
+     X509_STORE_CTX *ctx;
+-    X509_CRL *crl;
++    const X509_CRL *crl;
+ 
+     GetX509StCtx(self, ctx);
+     crl = X509_STORE_CTX_get0_current_crl(ctx);
