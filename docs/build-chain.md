@@ -264,6 +264,21 @@ the shards: `built_from.exe_sha256_presign` per leg, plus the `.tfs`
 sidecar shas. A mismatch names its leg; the toolchain identity is the
 first suspect list.
 
+**E3/E4/E5** (the remaining legs' proofs, tebako-runtime-ruby#383/#390)
+have a mechanical surface: `.github/workflows/twin-run.yml` — two builds
+of the same commit on a cold pair of refs (the dispatch ref + a
+`repro/twin-<run-id>` seat, so the cache-scope law pays both arms the
+honest build), diffed by `ci/twin-verdict.sh` at the cards' presign
+digests + the image digests, red naming the artifact on any hard row.
+E3 is the macos dispatch, E4 the windows one, E5 the same twin across
+days or pools (builder-identity fields then differ by design —
+informational). The #390 drift class additionally carries a TU-level
+probe (`ci/codegen-probe.sh`, the workflow's `codegen-probe` job):
+bigdecimal.c recompiled in-job with the leg's own flags — the smallest
+leg that exercises the per-invocation loop-vectorizer roll
+(llvm/llvm-project#245566). docs/reproducible.md owns the claim per leg
+and the status table the dispatches fill.
+
 The per-release verification surface is `.github/workflows/reproduce.yml`
 (docs/reproducible.md owns the claim per leg and the era table): for ONE
 published leg it dispatches the platform's thin trigger ON THE RELEASE

@@ -53,8 +53,10 @@
 #                records, so a signing leg proves the same bytes an
 #                unsigned one does). A hard mismatch fails the run naming
 #                the artifact + both hashes and quoting the shard's
-#                built_from.toolchain. The verdict renders as the step
-#                summary + a JSON artifact.
+#                built_from.toolchain, and uploads the REBUILT artifact
+#                itself (mismatch only) so the byte-level audit needs no
+#                local rebuild. The verdict renders as the step summary +
+#                a JSON artifact.
 #
 # The weekly schedule is a drift WATCH: it self-dispatches a
 # workflow_dispatch run for the latest release's proven witness leg
@@ -237,6 +239,21 @@ jobs:
         with:
           name: reproduce-verdict-${{ inputs.tag }}-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}
           path: verdict.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      # On a hard mismatch the hashes alone never close the read — the
+      # byte-level diff of the rebuilt pair is the remaining evidence
+      # (#383: the toolchain exoneration leaves the exe/image byte diff
+      # as the only remaining read). Upload the rebuilt leg (exe + image
+      # + contract card + abi) on failure so the audit needs no local
+      # rebuild.
+      - name: Upload the rebuilt artifact (mismatch only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: reproduce-rebuilt-${{ inputs.tag }}-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}
+          path: rebuilt/
           if-no-files-found: warn
           retention-days: 30
 
