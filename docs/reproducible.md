@@ -101,8 +101,12 @@ The verdict rows:
 | source roll sha256, toolchain, abi | informational | the rebuilt contract card vs the shard — a red identity row's cause-of-death evidence (a moved roll = the chain drifted; a moved toolchain = the suspect list) |
 
 A hard failure names the artifact, both hashes, and quotes the shard's
-`built_from.toolchain` verbatim, then exits red. `gh run download` of the
-run's `reproduce-verdict-*` artifact gives the machine-readable form.
+`built_from.toolchain` verbatim, then exits red **and uploads the rebuilt
+artifact itself** (mismatch only — the hashes alone never close the read;
+the byte-level diff of the rebuilt pair is the remaining evidence, so the
+audit must not need a local rebuild). `gh run download` of the run's
+`reproduce-verdict-*` artifact gives the machine-readable form, of
+`reproduce-rebuilt-*` the rebuilt bytes.
 
 ## The weekly drift watch
 
@@ -123,12 +127,116 @@ A red weekly run means the CURRENT chain drifted from what the release
 was built against — read the verdict's informational rows first (roll
 sha, toolchain diff), then the failing job.
 
+## The twin-run proofs (E3/E4/E5)
+
+`reproduce.yml` diffs one rebuilt leg against its PUBLISHED bytes;
+`.github/workflows/twin-run.yml` diffs TWO builds of the same commit
+against each other — the twin the E3/E4/E5 proofs (issues
+[383](https://github.com/tamatebako/tebako-runtime-ruby/issues/383) and
+[390](https://github.com/tamatebako/tebako-runtime-ruby/issues/390))
+call for:
+
+```
+gh workflow run twin-run.yml \
+  -f ruby_version=<e.g. 4.0.9> \
+  -f platform=<macos|windows|linux-gnu|linux-musl> -f arch=<arm64|x86_64>
+```
+
+One dispatch proves one leg, in five jobs:
+
+1. **resolve** — flows the leg's `host_id` from the dispatch ref's own
+   `Platform.host_id_for` (the grammar's single owner, the same flow
+   reproduce.yml rides).
+2. **arm-ref** — seats `repro/twin-<run-id>` at the SAME commit. The
+   pair is cold on both arms by construction: arm A rides the dispatch
+   ref, arm B the fresh ref, and the cache-scope law (a same-key cache
+   never crosses refs) pays arm B the cold build — neither arm inherits
+   the other's products. Both refs run the same pipeline definition
+   (their checkouts are the event ref, never an input — the
+   cache-poisoning class reproduce.yml's header names), the thin
+   trigger's publish defaults to false, and the workflow holds no
+   release grant. The cleanup job deletes the ref when the proof
+   settles.
+3. **build** (one matrix leg per arm) — dispatches the platform's thin
+   trigger on the arm's ref and watches it to completion; a red arm
+   fails the verdict by name with both run links.
+4. **verdict** — `ci/twin-verdict.sh` diffs the arms' leg artifacts:
+
+   | row | severity | meaning |
+   |---|---|---|
+   | twin exe identity | hard | both cards' `built_from.exe_sha256_presign` — the claim immune to signing state on either side (the file-hash diff reports informationally) |
+   | twin image identity | hard | the two rebuilt `.tfs` digests — the #390 drift class (extension bundles) surfaces here |
+   | source roll sha256 | hard | both cards' `built_from.sources[0].sha256` — a same-commit twin whose rolls differ measured the chain gate moving BETWEEN the arms, not nondeterminism; the row names that instead of indicting the build |
+   | toolchain identity, abi | informational | the suspect list on a red row; across pools the builder-identity fields differ BY DESIGN (the #383 E5 scope note) |
+
+   A hard mismatch fails the run naming the artifact + both hashes +
+   both toolchain blocks, and uploads BOTH arms' full artifacts so the
+   byte-level audit (which in-image file, which section) needs no local
+   rebuild. `verdict.json` rides every run. A deviation NEVER mutes a
+   row: on a leg whose per-leg table entry carries a named deviation
+   (macos-arm64's image row today), the red row's note names the
+   tracking issue — a red verdict opens a named follow-up, never a
+   quiet edit.
+
+5. **cleanup** — deletes the cold arm's ref.
+
+The levels map to dispatches, never to code paths:
+
+| level | the proof per its issue | the dispatch |
+|---|---|---|
+| E3 | two builds of the same macOS leg on the same commit; diff the pre-signing exe hash + the image hash (identity gated only on brew/image-rustc drift — the pins the proof exercises) | `platform=macos` |
+| E4 | the same twin on windows; byte-identity holds while the recorded MSYS2 resolution stands (a moved pacman set shows in the toolchain row) | `platform=windows` |
+| E5 | the twin across time or pool: every dispatch lands each arm on a fresh runner instance by construction, and two dispatches separated in time are the cross-day pair; the toolchain row names any builder-identity move between them | any platform, dispatched twice across days |
+
+### The E5 TU-level probe (`codegen-probe`)
+
+The #390 drift has a named mechanism: Apple clang 16's loop vectorizer
+rolls equal-cost SIMD lane/register choices **per compiler invocation**
+on bigdecimal.c ([llvm/llvm-project#245566](https://github.com/llvm/llvm-project/issues/245566)
+— 49 distinct objects of 50 in-job recompiles on one runner;
+`-fno-vectorize` stabilizes, clang 15 and stock clang 22 are
+byte-stable). A full twin-run answers "did the shipped bytes drift"; the
+probe job answers "does the compiler roll on this runner today" in about
+fifteen minutes, and it watches the class boundary. It runs on a macos
+runner of the leg's arch with:
+
+- **the subject** — bigdecimal.c from the factory's own pinned roll
+  (sha256-verified against the source release's SHA256SUMS), configured
+  with the factory's triplet + `-mcpu` pin flowed from the builder
+  model, recompiled 30× with the leg's own flags. A roll is the NAMED
+  deviation: reported with its distinct-object count, never fatal while
+  confined to this TU. A byte-stable subject means the toolchain stopped
+  rolling — the deviation retires (the per-leg row follows).
+- **the controls** — nkf.c and racc's cparse.c (two of #390's seven
+  drifted bundles; their class was the ld mtime hash, pinned at
+  `-Wl,-S` — their COMPILE must be rock-stable), 10 recompiles each. A
+  roll is RED: the drift class widened past bigdecimal.c — a new defect,
+  not the deviation.
+- **the control arm** — bigdecimal.c with `-fno-vectorize`, 10
+  recompiles: the recorded stabilizer must hold, or the probe
+  environment itself moved and every measurement is void — RED by name.
+
+The probe output (silicon, compiler, the exact compile lines, the
+per-pass digests) uploads as the `codegen-probe-*` artifact.
+
+### The verdict's own gate
+
+A leg that has never gone red proves nothing. `twin-run.yml`'s
+`gate-selftest` job (every PR touching the verification machinery)
+feeds `ci/twin-verdict.sh` synthetic pairs: an identical pair must exit
+green, and one deliberately drifted pair per class (image bytes, exe
+presign digest, source roll) must exit red NAMING the drifted artifact.
+`workflow_dispatch` with `selftest_mode=raw-red` runs the drifted pair
+without the inversion — the red-on-purpose evidence a PR cites.
+
 ## Per-leg status
 
 The claim per leg of the current release line, with the run that proves
 it. "Pending" legs carry the arc's full pins and are expected green; the
 table links the proving dispatch once one exists (the weekly watch keeps
-the witness leg's row current).
+the witness leg's row current; the E3/E4/E5 legs' mechanical surface is
+`twin-run.yml` above — their cells fill with its dispatches, never with
+hand-counted diffs).
 
 | leg | exe scope | status | proving dispatch |
 |---|---|---|---|
