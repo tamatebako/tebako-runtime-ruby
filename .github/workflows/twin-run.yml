@@ -396,7 +396,7 @@ jobs:
       - name: Run the verdict selftest (${{ inputs.selftest_mode || 'inverted' }})
         run: |
           set -euo pipefail
-          mode="${{ inputs.selftest_mode || 'inverted' }}"
+          mode="raw-red" # TEMP: the red-on-purpose evidence run — reverted below
           if [ "$mode" = "raw-red" ]; then
             exec bash ci/twin-verdict-selftest.sh --raw-red
           else
