@@ -222,14 +222,18 @@ recompile() {
 }
 
 # --- the shipped ext pin, applied by the factory's own entry point -------
-# Resolve the bigdecimal ext dir the same union of layouts the factory pin
-# accepts (the bundled-gem line on ruby 3.4+, the in-tree ext on ruby
-# 3.3), then let BuildPasses.apply_codegen_pins! pin the tree exactly as
-# the shipped darwin-arm64 build's prepare does — the probe never
-# re-spells the flag, it reads the pinned value back out of the tree.
+# Resolve the bigdecimal ext dir over the same union of layouts the
+# factory pin accepts (the bundled-gem line on ruby 3.4+, the in-tree ext
+# on ruby 3.3 — exactly one exists per roll; ruby 4.0 ships only the
+# bundled one), then let BuildPasses.apply_codegen_pins! pin the tree
+# exactly as the shipped darwin-arm64 build's prepare does — the probe
+# never re-spells the flag, it reads the pinned value back out of the
+# tree. (The in-tree candidate is a literal path — nullglob only drops
+# WILDCARD misses, so it rides an explicit -d test.)
 shopt -s nullglob
-bigd_dirs=( "$tree"/.bundle/gems/bigdecimal-*/ext/bigdecimal "$tree"/ext/bigdecimal )
+bigd_dirs=( "$tree"/.bundle/gems/bigdecimal-*/ext/bigdecimal )
 shopt -u nullglob
+[ -d "$tree/ext/bigdecimal" ] && bigd_dirs+=( "$tree/ext/bigdecimal" )
 [ "${#bigd_dirs[@]}" -eq 1 ] || {
   echo "::error::expected exactly one bigdecimal ext dir in the roll, found ${#bigd_dirs[@]} — the roll's layout moved"; exit 1; }
 bigd_dir="${bigd_dirs[0]}"
