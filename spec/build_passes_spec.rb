@@ -28,7 +28,7 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
   # IS retired at the v0.2.26 pin: tamatebako/ruby's dln_c_dlmap_msys
   # routes through tebako_fs_dlmap2file and the tebako@main link unit —
   # tebako#414 — owns the extraction + A:-join sanitize.)
-  def write_msys_source_fixtures(dir) # rubocop:disable Metrics/MethodLength
+  def write_msys_source_fixtures(dir) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
     glob = TebakoRuntimeBuilder::BuildPasses::MSYS_GLOB_OPENDIR_ANCHOR
     fd_text = TebakoRuntimeBuilder::BuildPasses::MSYS_FD_IS_TEXT_ANCHOR
     File.write(File.join(dir, "dir.c"), "#{glob}\n")
@@ -50,6 +50,21 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
                "-Wl,--start-group $(MAINLIBS) $(LIBS) $(EXTLIBS) -Wl,--end-group $(OUTFLAG)$@ # tebako patched\n" \
                "miniruby$(EXEEXT):\n" \
                "\t$(Q) $(PURIFY) $(CC) $(EXE_LDFLAGS) $(XLDFLAGS) #{miniruby_recipe} $(OUTFLAG)$@\n")
+    # The provider-path ext/openssl tree (ruby 3.4.10+/4.0): the OpenSSL 4.x
+    # compatibility hot-patch recognises the gem version and skips the tree.
+    FileUtils.mkdir_p(File.join(dir, "ext", "openssl", "lib", "openssl"))
+    File.write(File.join(dir, "ext", "openssl", "lib", "openssl", "version.rb"),
+               "module OpenSSL\n  VERSION = \"3.3.3\"\nend\n")
+    File.write(File.join(dir, "ext", "openssl", "ossl_pkey.c"),
+               "/* provider path */\nEVP_PKEY_new_raw_private_key_ex\n")
+  end
+
+  # The pre-OpenSSL-4 openssl gem tree (ruby 3.4.1-3.4.9, gem 3.3.0/3.3.1).
+  def write_old_openssl_gem_fixture(dir, version: "3.3.1")
+    FileUtils.mkdir_p(File.join(dir, "ext", "openssl", "lib", "openssl"))
+    File.write(File.join(dir, "ext", "openssl", "lib", "openssl", "version.rb"),
+               "module OpenSSL\n  VERSION = \"#{version}\"\nend\n")
+    File.write(File.join(dir, "ext", "openssl", "ossl_pkey.c"), "old line\nmiddle\nthird old line\n")
   end
 
   # A libtfs.a the DLL export fragment derives from (issue 40): one defined
@@ -600,6 +615,92 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
       FileUtils.rm(io_c)
       expect { described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.3.7", "A:/t", "cc") }
         .to raise_error(TebakoRuntimeBuilder::Error, /does not exist/)
+    end
+  end
+
+  describe ".prepare msys openssl gem OpenSSL 4.x compatibility patch" do
+    let(:mini_patch) do
+      path = File.join(root, "mini.patch")
+      File.write(path, <<~PATCH)
+        --- a/ext/openssl/ossl_pkey.c\t2026-01-01
+        +++ b/ext/openssl/ossl_pkey.c\t2026-01-01
+        @@ -1,1 +1,2 @@
+         old line
+        +EVP_PKEY_new_raw_private_key_ex
+        @@ -3,1 +3,1 @@
+        -third old line
+        +third new line
+      PATCH
+      path
+    end
+    let(:ossl_pkey_c) { File.join(ruby_src, "ext", "openssl", "ossl_pkey.c") }
+
+    before do
+      write_msys_source_fixtures(ruby_src)
+      write_libtfs_fixture(deps_lib_dir)
+    end
+
+    it "parses the shipped patch resource into the openssl gem source set" do
+      patches = described_class.send(:parse_unified_patch,
+                                     File.read(described_class::MSYS_OPENSSL4_COMPAT_PATCH))
+      expect(patches.keys).to include("ext/openssl/ossl_pkey.c", "ext/openssl/ossl_asn1.c",
+                                      "ext/openssl/extconf.rb")
+      expect(patches.size).to be >= 25
+      expect(patches.values).to all(satisfy { |hunks| !hunks.empty? })
+    end
+
+    it "applies multi-hunk patches with tracked offsets and the provider marker" do
+      write_old_openssl_gem_fixture(ruby_src)
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
+      expect(File.read(ossl_pkey_c)).to eq(
+        "old line\nEVP_PKEY_new_raw_private_key_ex\nmiddle\nthird new line\n"
+      )
+    end
+
+    it "is idempotent across the msys pass-2 overlay prepare re-run" do
+      write_old_openssl_gem_fixture(ruby_src)
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
+      once = File.read(ossl_pkey_c)
+      expect do
+        described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
+      end.not_to raise_error
+      expect(File.read(ossl_pkey_c)).to eq(once)
+    end
+
+    it "skips newer bundled openssl gems (3.3.3 in ruby 3.4.10+, 4.0.x)" do
+      original = File.read(ossl_pkey_c)
+      described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.4.12", "A:/t", "cc")
+      expect(File.read(ossl_pkey_c)).to eq(original)
+
+      write_old_openssl_gem_fixture(ruby_src, version: "4.0.2")
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
+      expect(File.read(ossl_pkey_c)).to eq("old line\nmiddle\nthird old line\n")
+    end
+
+    it "skips older bundled openssl gems outside the 3.3.0/3.3.1 gate" do
+      write_old_openssl_gem_fixture(ruby_src, version: "3.2.0")
+      described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch)
+      expect(File.read(ossl_pkey_c)).to eq("old line\nmiddle\nthird old line\n")
+    end
+
+    it "fails loudly when a hunk does not apply" do
+      write_old_openssl_gem_fixture(ruby_src)
+      File.write(ossl_pkey_c, "old line\nmiddle\ndrifted third line\n")
+      expect { described_class.send(:hotfix_msys_openssl4!, ruby_src, mini_patch) }
+        .to raise_error(TebakoRuntimeBuilder::Error, /does not apply/)
+    end
+
+    it "fails when lib/openssl/version.rb does not exist" do
+      FileUtils.rm(File.join(ruby_src, "ext", "openssl", "lib", "openssl", "version.rb"))
+      expect { described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.4.8", "A:/t", "cc") }
+        .to raise_error(TebakoRuntimeBuilder::Error, /does not exist/)
+    end
+
+    it "fails when ossl_pkey.c does not exist for a gated gem version" do
+      write_old_openssl_gem_fixture(ruby_src)
+      FileUtils.rm(ossl_pkey_c)
+      expect { described_class.prepare("x64-mingw-ucrt", ruby_src, deps_lib_dir, "3.4.8", "A:/t", "cc") }
+        .to raise_error(TebakoRuntimeBuilder::Error, /ossl_pkey\.c does not exist/)
     end
   end
 

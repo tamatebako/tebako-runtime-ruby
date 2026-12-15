@@ -377,14 +377,28 @@ if(DWARFS_PRELOAD)
       # archives (ld.lld: machine type x64 conflicts with arm64 —
       # tebako-runtime-ruby run 35587119276, arm64 legs). The v2 arm64
       # link unit is limnifs-only and needs nothing from the closure:
-      # every -l: name resolves from the pacman sysroot. The dep headers
+      # every -l: name resolves from the pacman sysroot. Most dep headers
       # are arch-neutral and still deploy — gem native extensions compile
-      # against them.
+      # against them — EXCEPT openssl's: the deps package carries the x64
+      # closure's OpenSSL 3.6.0 headers, while arm64 links the MSYS2
+      # clangarm64 libcrypto.a (OpenSSL 4.1.1). Leaving include/openssl on
+      # the -I path compiles ext/openssl against 3.6.0 headers and links the
+      # 4.1.1 library, whose EVP_PKEY_asn1_find_str/get0_info symbols were
+      # removed (the pre-3.3.3 bundled openssl gem's undefined set on
+      # windows/arm64). Keep openssl out of deps/include so the toolchain
+      # headers match the linked library.
       message(STATUS "libtfs: windows/arm64 host — skipping the x64 deps static-lib deploy "
-                     "(v2 limnifs link resolves the pacman sysroot); deploying headers only")
+                     "(v2 limnifs link resolves the pacman sysroot); deploying non-OpenSSL headers only")
       if(EXISTS "${__LIBTFS_DEPS_EXTRACT_DIR}/include")
-        file(COPY "${__LIBTFS_DEPS_EXTRACT_DIR}/include/" DESTINATION "${LIBTFS_INCLUDE_DIR}")
-        message(STATUS "libtfs: deployed deps package headers to ${LIBTFS_INCLUDE_DIR}")
+        file(GLOB __LIBTFS_DEPS_INCLUDE_ENTRIES "${__LIBTFS_DEPS_EXTRACT_DIR}/include/*")
+        foreach(__LIBTFS_DEPS_HEADER IN LISTS __LIBTFS_DEPS_INCLUDE_ENTRIES)
+          get_filename_component(__LIBTFS_DEPS_HEADER_NAME "${__LIBTFS_DEPS_HEADER}" NAME)
+          if(NOT __LIBTFS_DEPS_HEADER_NAME STREQUAL "openssl")
+            file(COPY "${__LIBTFS_DEPS_HEADER}" DESTINATION "${LIBTFS_INCLUDE_DIR}")
+          endif()
+        endforeach()
+        message(STATUS "libtfs: deployed deps package headers to ${LIBTFS_INCLUDE_DIR} (openssl excluded: "
+                       "the arm64 sysroot supplies the linked library's headers)")
       endif()
     else()
 

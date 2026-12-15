@@ -40,10 +40,11 @@ module TebakoRuntimeBuilder
   #                    libtebako-fs.a for the toolchain link; on msys also
   #                    apply the shared-build set (issue #40: the DLL export
   #                    fragment, the exe link order, the mkexports baseruby
-  #                    rewrite, miniruby's static library set) and guard the
+  #                    rewrite, miniruby's static library set), guard the
   #                    dir.c glob_opendir capacity hint + the io.c
-  #                    rb_w32_fd_is_text dispatch against libtfs handles
-  #                    (the hot-patches below)
+  #                    rb_w32_fd_is_text dispatch against libtfs handles, and
+  #                    backport the ext/openssl provider raw-key path for the
+  #                    pre-3.3.3 bundled openssl gem (the hot-patches below)
   #   postconfigure -- substitute S["MAINLIBS"] in the generated
   #                    config.status (the deferred patch of the canonical set)
   #   toolchain     -- make + make install, stash the pristine ruby
@@ -132,6 +133,25 @@ module TebakoRuntimeBuilder
     C
 
     MSYS_FD_IS_TEXT_MARKER = "tfs_fd_is_text"
+
+    # msys openssl gem OpenSSL 4.x compatibility ------------------------------
+    #
+    # ruby 3.4.1-3.4.9 bundle openssl gem 3.3.0/3.3.1: it predates the
+    # OpenSSL 4.0 support (ruby/openssl#1051, gem 3.2.4/3.3.3). On MSYS2
+    # clangarm64 (windows/arm64) the ruby DLL links the MSYS2 openssl 4.1.1
+    # static libcrypto.a: ASN1_STRING became opaque (direct ->data/->length/
+    # ->type/->flags access no longer compiles) and EVP_PKEY_asn1_find_str /
+    # EVP_PKEY_asn1_get0_info were removed (undefined-link set of ruby
+    # 3.4.8/3.4.9 on run 49299735788). The patch is the upstream 3.3.0/3.3.1
+    # -> 3.3.3 source delta (openssl gem 3.3.3, ruby 3.4.10+): the
+    # ASN1 accessors, the provider raw-key constructors (EVP_PKEY_new_raw_*_ex
+    # under OSSL_USE_PROVIDER), OpenSSL 4 extconf probes and const/null fixes.
+    # Applied at prepare from the patch resource below (pure Ruby, no shell-out);
+    # gated on the bundled gem version, idempotent across the pass-2 overlay
+    # (the patched tree carries the provider marker), loud on hunk drift.
+    MSYS_OPENSSL4_COMPAT_PATCH = File.expand_path("../../resources/openssl4_compat.patch", __dir__).freeze
+    MSYS_OPENSSL4_COMPAT_GEM_VERSIONS = %w[3.3.0 3.3.1].freeze
+    MSYS_OPENSSL4_COMPAT_MARKER = "EVP_PKEY_new_raw_private_key_ex"
 
     # msys shared build (issue #40) ------------------------------------------
     #
@@ -517,7 +537,9 @@ module TebakoRuntimeBuilder
       # guards still awaiting source-side absorption (the dir.c
       # glob_opendir capacity-hint guard and the io.c rb_w32_fd_is_text
       # dispatch; audited absent from the v0.2.26 released tree -- the
-      # #114 windows boot smoke segfaulted without them).
+      # #114 windows boot smoke segfaulted without them) and the ext/openssl
+      # provider raw-key backport for the pre-3.3.3 bundled openssl gem on
+      # OpenSSL 4.x (MSYS_OSSL_PKEY_* above).
       #
       # The dlmap extraction workaround is GONE: the released source
       # routes dln.c through tebako_fs_dlmap2file (tamatebako/ruby
@@ -528,6 +550,7 @@ module TebakoRuntimeBuilder
       def hotfix_msys!(platform, ruby_source_dir, deps_lib_dir, ruby_ver) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
         hotfix_msys_glob_opendir!(File.join(ruby_source_dir, "dir.c"))
         hotfix_msys_fd_is_text!(File.join(ruby_source_dir, "io.c"))
+        hotfix_msys_openssl4!(ruby_source_dir)
         strip_scoped_archive_dll_exports!(deps_lib_dir)
         write_dll_exports_fragment!(ruby_source_dir, deps_lib_dir)
         hotfix_msys_dll_exports!(File.join(ruby_source_dir, "cygwin", "GNUmakefile.in"))
@@ -570,6 +593,111 @@ module TebakoRuntimeBuilder
 
         puts "   ... guarding dir.c glob_opendir capacity hint against libtfs dir handles (msys)"
         File.write(dir_c, contents.sub(MSYS_GLOB_OPENDIR_ANCHOR, MSYS_GLOB_OPENDIR_GUARDED))
+      end
+
+      # Apply the bundled openssl gem OpenSSL 4.x compatibility patch
+      # (MSYS_OPENSSL4_COMPAT_PATCH above) when the tree carries gem 3.3.0/3.3.1.
+      # All hunks are verified and staged in memory before any file is written;
+      # a drifted tree raises loudly instead of half-patching.
+      def hotfix_msys_openssl4!(ruby_source_dir, patch_path = MSYS_OPENSSL4_COMPAT_PATCH) # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength
+        ext_dir = File.join(ruby_source_dir, "ext", "openssl")
+        version_rb = File.join(ext_dir, "lib", "openssl", "version.rb")
+        unless File.exist?(version_rb)
+          raise TebakoRuntimeBuilder::Error.new("Could not patch #{ext_dir}: #{version_rb} does not exist.", 107)
+        end
+
+        version = File.read(version_rb)[/VERSION\s*=\s*"([^"]+)"/, 1]
+        return unless MSYS_OPENSSL4_COMPAT_GEM_VERSIONS.include?(version)
+
+        pkey_c = File.join(ext_dir, "ossl_pkey.c")
+        unless File.exist?(pkey_c)
+          raise TebakoRuntimeBuilder::Error.new("Could not patch #{ext_dir}: ossl_pkey.c does not exist.", 107)
+        end
+        return if File.read(pkey_c).include?(MSYS_OPENSSL4_COMPAT_MARKER)
+
+        puts "   ... applying the openssl gem OpenSSL 4.x compatibility patch (msys, gem #{version})"
+        staged = parse_unified_patch(File.read(patch_path)).map do |relative, hunks|
+          path = File.join(ruby_source_dir, relative)
+          unless File.exist?(path)
+            raise TebakoRuntimeBuilder::Error.new(
+              "#{path}: missing for the openssl gem OpenSSL 4.x compatibility patch", 130
+            )
+          end
+          [path, apply_unified_hunks(File.read(path), hunks, path)]
+        end
+        staged.each { |path, content| File.write(path, content) }
+      end
+
+      # Parse the unified diff into { relative_path => [{old_start, old_lines,
+      # new_lines}, ...] }. Paths in the resource carry a/ and b/ prefixes.
+      def parse_unified_patch(text) # rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/PerceivedComplexity
+        patches = {}
+        current = nil
+        hunk = nil
+        text.each_line do |line| # rubocop:disable Metrics/BlockLength
+          if line.start_with?("diff ")
+            current = nil
+            hunk = nil
+          elsif line.start_with?("--- ")
+            current = line.delete_prefix("--- a/").split("\t").first.strip
+            patches[current] ||= []
+            hunk = nil
+          elsif line.start_with?("+++ ")
+            next
+          elsif (match = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/))
+            hunk = { old_start: match[1].to_i, old_lines: [], new_lines: [] }
+            patches[current] << hunk
+          elsif hunk
+            case line[0]
+            when " "
+              hunk[:old_lines] << line[1..]
+              hunk[:new_lines] << line[1..]
+            when "-" then hunk[:old_lines] << line[1..]
+            when "+" then hunk[:new_lines] << line[1..]
+            when "\\" then next
+            else
+              raise TebakoRuntimeBuilder::Error.new(
+                "unrecognized line in the openssl gem OpenSSL 4.x compatibility patch: #{line.inspect}", 130
+              )
+            end
+          end
+        end
+        patches
+      end
+
+      # Apply parsed hunks to one file's contents. Uses the expected line offset
+      # first (tracking the delta of earlier hunks) and falls back to a unique
+      # whole-file context match; no match or ambiguity raises loudly.
+      def apply_unified_hunks(contents, hunks, path) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+        lines = contents.lines
+        offset = 0
+        hunks.each do |hunk|
+          old_lines = hunk[:old_lines]
+          new_lines = hunk[:new_lines]
+          predicted = [hunk[:old_start] - 1 + offset, 0].max
+          index = locate_hunk(lines, old_lines, predicted)
+          unless index
+            raise TebakoRuntimeBuilder::Error.new(
+              "#{path}: openssl gem OpenSSL 4.x compatibility hunk at -#{hunk[:old_start]} does not apply -- " \
+              "the pre-patched ext/openssl changed; revisit the msys OpenSSL 4.x hot-patch", 130
+            )
+          end
+          lines[index, old_lines.length] = new_lines
+          offset += new_lines.length - old_lines.length
+        end
+        lines.join
+      end
+
+      def locate_hunk(lines, old_lines, predicted) # rubocop:disable Metrics/AbcSize
+        return [predicted, lines.length].min if old_lines.empty?
+
+        matches_at = lambda do |index|
+          index <= lines.length - old_lines.length && lines[index, old_lines.length] == old_lines
+        end
+        return predicted if matches_at.call(predicted)
+
+        hits = (0..(lines.length - old_lines.length)).select { |index| matches_at.call(index) }
+        hits.length == 1 ? hits.first : nil
       end
 
       # Dispatch rb_w32_fd_is_text for libtfs token fds through
