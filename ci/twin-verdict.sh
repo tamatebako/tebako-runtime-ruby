@@ -59,10 +59,11 @@
 # deviation (the table in deviation_note), the red row's note names the
 # tracking issue so the follow-up is one read away — the #383 law ("a
 # red verdict anywhere opens a named follow-up, never a quiet edit").
-# Today's table: macos-arm64's image row, where bigdecimal's .text rolls
-# per compiler invocation on Apple clang 16 (llvm/llvm-project#245566,
-# #390) and the whole-image digest carries the roll until the owner
-# takes the per-TU -fno-vectorize call or upstream fixes the tie-break.
+# The macos-arm64 image row left this table at the owner's option-A pin
+# (#390): the shipped darwin-arm64 build carries -fno-vectorize on the
+# bigdecimal ext (BuildPasses.apply_codegen_pins!), so a red image row
+# there is a plain hard gate — llvm/llvm-project#245566 stays as
+# provenance in docs/reproducible.md.
 #
 # Required env: RUBY_VERSION, PLATFORM, ARCH, HOST_ID (the leg identity,
 # flowed from the ref's own Platform.host_id_for by the resolve job —
@@ -100,9 +101,6 @@ row() { # row <check> <expected> <actual> <pass|fail|skip|info> [note]
 # row opens. Keep in lockstep with docs/reproducible.md's per-leg table.
 deviation_note() { # deviation_note <exe|image> <host_id>
   case "$1:$2" in
-    image:macos-arm64)
-      echo "named deviation in flight (tebako-runtime-ruby#390): bigdecimal's .text rolls per compiler invocation on Apple clang 16 (llvm/llvm-project#245566) and the whole-image digest carries the roll until the per-TU -fno-vectorize call or the upstream fix — audit the uploaded arm pair: any differing file beyond bigdecimal.bundle's .text is a NEW defect"
-      ;;
     exe:macos-*)
       echo "macos exe note: codesign rewrites the exe after the presign digest by design — the identity claim rides the cards' presign digests above; investigate a red row with the uploaded arm pair (the 2026-12-11 E3 RED class, #383)"
       ;;

@@ -242,6 +242,39 @@ module TebakoRuntimeBuilder
       "    end"
     ].join("\n")
 
+    # darwin-arm64 bigdecimal codegen pin (tebako-runtime-ruby#390) -----------
+    #
+    # Apple clang 16's loop vectorizer re-rolls equal-cost SIMD lane/register
+    # choices on bigdecimal.c PER COMPILER INVOCATION
+    # (llvm/llvm-project#245566; the E5 record: 49 distinct objects of 50
+    # in-job recompiles on one runner), and the shipped macos-arm64 image
+    # bytes drift between identical builds. -fno-vectorize pins this ext's
+    # codegen deterministically at the cost of one ext built without loop
+    # vectorization on this leg. Scoped by construction: darwin-arm64 only
+    # (apply_codegen_pins!'s gate — no other platform's bytes change) and
+    # the bigdecimal ext only (the drift's named boundary). The flag value
+    # lives here exactly once: ci/codegen-probe.sh's subject arm reads it
+    # back out of the pinned extconf.rb, never a second spelling.
+    DARWIN_ARM64_NOVECTORIZE_FLAG = "-fno-vectorize"
+
+    # The extconf.rb append. mkmf writes the generated Makefile's CFLAGS as
+    # "$(CCDLFLAGS) <rbconfig CFLAGS> <extconf appends> $(ARCH_FLAG)"
+    # (lib/mkmf.rb), so the append lands after $(optflags) and overrides
+    # -O3's implicit vectorization for this ext's TUs. Inserted AHEAD of the
+    # create_makefile anchor — an append after it would miss the
+    # already-written Makefile.
+    DARWIN_ARM64_NOVECTORIZE_PIN = <<~RUBY.freeze
+
+      # tebako-runtime-ruby#390 (llvm/llvm-project#245566): Apple clang 16's
+      # loop vectorizer re-rolls equal-cost SIMD choices on bigdecimal.c per
+      # invocation, drifting the shipped image bytes between identical builds.
+      # The factory pins this ext's codegen with #{DARWIN_ARM64_NOVECTORIZE_FLAG}
+      # (darwin-arm64 only; applied by tebako-runtime-ruby's prepare pass).
+      $CFLAGS << " #{DARWIN_ARM64_NOVECTORIZE_FLAG}"
+    RUBY
+
+    DARWIN_ARM64_NOVECTORIZE_ANCHOR = "create_makefile('bigdecimal')"
+
     class << self # rubocop:disable Metrics/ClassLength
       def prepare(ostype, ruby_source_dir, deps_lib_dir, ruby_ver, mount_point, cc = "cc") # rubocop:disable Metrics/ParameterLists,Metrics/MethodLength
         puts "-- Running prepare script"
@@ -265,6 +298,9 @@ module TebakoRuntimeBuilder
         # build (issue #40) adds its own set: the DLL export fragment, the
         # mkexports rule appending it, and miniruby's static library set.
         hotfix_msys!(platform, ruby_source_dir, deps_lib_dir, rv) if platform.msys?
+        # darwin-arm64 only: pin bigdecimal's codegen against Apple clang
+        # 16's per-invocation vectorizer roll (#390) — the constants above.
+        apply_codegen_pins!(platform, ruby_source_dir)
         pin_autotools_timestamps!(ruby_source_dir)
         build_toolchain_stub(platform, deps_lib_dir, mount_point, cc, rv)
         # gnu only: alpine's libffi.a is non-PIC (R_X86_64_PC32 against
@@ -477,6 +513,19 @@ module TebakoRuntimeBuilder
         contents.gsub(MSYS_SCOPED_EXPORT_DIRECTIVE, "").strip
       end
 
+      # The prepare-time codegen pin set for the platform. Only macos-arm64
+      # carries a pin today (tebako-runtime-ruby#390 — the constants above);
+      # every other platform is a no-op BY DESIGN (the pin scopes the
+      # workaround to the one leg exhibiting the roll). Public so
+      # ci/codegen-probe.sh can call this same entry point on its extracted
+      # roll: the probe's subject arm then compiles the shipped flag set,
+      # never a re-spelling of the pin.
+      def apply_codegen_pins!(platform, ruby_source_dir)
+        return unless platform.host_id == "macos-arm64"
+
+        pin_darwin_arm64_bigdecimal_novectorize!(ruby_source_dir)
+      end
+
       private
 
       # The one substitution the pre-patched tree cannot carry: the static
@@ -542,6 +591,47 @@ module TebakoRuntimeBuilder
         minilibs = TebakoRuntimeBuilder::Mlibs.new(platform, deps_lib_dir)
                                               .compute_minilibs(ruby_ver)
         hotfix_msys_miniruby_libs!(File.join(ruby_source_dir, "template", "Makefile.in"), minilibs)
+      end
+
+      # Pin the bigdecimal ext's codegen on darwin-arm64
+      # (DARWIN_ARM64_NOVECTORIZE_* above): insert the -fno-vectorize
+      # $CFLAGS append ahead of create_makefile in the roll's bigdecimal
+      # extconf.rb. The bigdecimal ext lives at
+      # .bundle/gems/bigdecimal-*/ext/bigdecimal on the bundled-gem lines
+      # (ruby 3.4+) and at ext/bigdecimal on the in-tree lines (ruby 3.3) —
+      # exactly one of the two must exist. Idempotent on re-run like the
+      # msys hot-patches (the prepare re-run over an already-pinned tree is
+      # a no-op); loud (exit 130) when the layout or the anchor drifts (the
+      # rolled source changed — a bigdecimal version bump rides the glob, a
+      # layout/anchor change must revisit the pin).
+      def pin_darwin_arm64_bigdecimal_novectorize!(ruby_source_dir) # rubocop:disable Metrics/AbcSize,Metrics/MethodLength
+        candidates = Dir.glob(File.join(ruby_source_dir, ".bundle", "gems", "bigdecimal-*",
+                                        "ext", "bigdecimal", "extconf.rb")) +
+                     Dir.glob(File.join(ruby_source_dir, "ext", "bigdecimal", "extconf.rb"))
+        unless candidates.length == 1
+          raise TebakoRuntimeBuilder::Error.new(
+            "#{ruby_source_dir}: expected exactly one bigdecimal extconf.rb (bundled-gem or in-tree ext layout), " \
+            "found #{candidates.length} -- the rolled source tree's bigdecimal layout changed; " \
+            "revisit the darwin-arm64 -fno-vectorize pin", 130
+          )
+        end
+
+        extconf = candidates.first
+        contents = File.read(extconf)
+        return if contents.include?(DARWIN_ARM64_NOVECTORIZE_PIN)
+
+        anchor = DARWIN_ARM64_NOVECTORIZE_ANCHOR
+        anchor_count = contents.scan(anchor).length
+        unless anchor_count == 1
+          raise TebakoRuntimeBuilder::Error.new(
+            "#{extconf}: expected exactly one #{anchor.inspect} anchor, found #{anchor_count} -- " \
+            "the rolled bigdecimal extconf.rb changed; revisit the darwin-arm64 -fno-vectorize pin", 130
+          )
+        end
+
+        puts "   ... pinning bigdecimal's codegen (-fno-vectorize) against Apple clang 16's vectorizer roll " \
+             "(darwin-arm64, tebako-runtime-ruby#390)"
+        File.write(extconf, contents.sub(anchor, "#{DARWIN_ARM64_NOVECTORIZE_PIN}#{anchor}"))
       end
 
       # Guard the dir.c glob_opendir() capacity hint against libtfs dir

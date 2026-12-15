@@ -1,33 +1,41 @@
 #!/usr/bin/env bash
 # ci/codegen-probe.sh — the E5 TU-level drift probe (tebako-runtime-ruby
-# #390), the smallest leg that exercises the named drift: Apple clang
+# #390), the smallest leg that exercises the drift class: Apple clang
 # 16's loop vectorizer rolls equal-cost SIMD lane/register choices PER
 # COMPILER INVOCATION on bigdecimal.c (llvm/llvm-project#245566 — 49
 # distinct objects of 50 in-job recompiles on one runner; -fno-vectorize
-# stabilizes; clang 15 and stock clang 22 are byte-stable). A full
+# stabilizes; clang 15 and stock clang 22 are byte-stable). The owner's
+# option-A call pins the bigdecimal ext's codegen with -fno-vectorize on
+# the shipped darwin-arm64 build, so the drift class has NO named
+# deviation left: every arm of this probe is a hard gate. A full
 # twin-run answers "did the shipped bytes drift"; this probe answers
-# "does the compiler roll on THIS runner TODAY" in ~15 minutes, and it
-# watches the class boundary: the deviation is named for exactly one TU
-# (bigdecimal.c on darwin with Apple clang 16), so any OTHER translation
-# unit rolling is a new defect, not a deviation.
+# "does the compiler roll on THIS runner TODAY, under the shipped flag
+# set" in ~15 minutes, and it watches the class boundary: the pin is
+# scoped to exactly one ext (bigdecimal on darwin-arm64), so any OTHER
+# translation unit rolling is a new defect, and bigdecimal rolling WITH
+# the pin means the pin was dropped.
 #
-# The arms, per run:
-#   subject  — bigdecimal.c, the leg's own flags (the roll's configure
-#              with the factory's triplet + -mcpu pin), 30 recompiles.
-#              Drift here is the NAMED deviation: reported loudly with
-#              its issue refs, never fatal while confined to this TU.
-#              A byte-stable subject means the toolchain stopped rolling
-#              — the deviation can retire (the docs' row follows).
+# The arms, per run (re-baselined at the owner's option-A pin: the shipped
+# macos-arm64 build carries -fno-vectorize on the bigdecimal ext, applied
+# by BuildPasses.apply_codegen_pins! at prepare — tebako-runtime-ruby#390):
+#   subject  — bigdecimal.c, the leg's own flags AS SHIPPED: the roll's
+#              configure with the factory's triplet + -mcpu pin, PLUS the
+#              ext pin — applied to the probe tree by the factory's own
+#              apply_codegen_pins! entry point and read back out of the
+#              pinned extconf.rb (never a probe-side re-spelling of the
+#              flag), 30 recompiles. ANY roll = RED by name: the pin was
+#              dropped, or a second TU learned to roll.
 #   controls — nkf.c + racc's cparse.c (two of #390's seven drifted
 #              bundles; their class was the ld mtime hash, pinned at
 #              -Wl,-S — their COMPILE must be rock-stable), 10
 #              recompiles each with the same flags. ANY roll = RED: the
 #              drift class widened past its named boundary.
-#   control arm — bigdecimal.c with -fno-vectorize appended, 10
-#              recompiles. The recorded stabilizer must hold: a roll
-#              here means the probe environment itself moved (a header,
-#              flag, or SDK leak), and every measurement above is void —
-#              RED by name.
+#   pulse    — bigdecimal.c WITHOUT the ext pin (the roll's raw configure
+#              line), 10 recompiles, informational only — the pin's
+#              retirement signal. A byte-stable pulse means the toolchain
+#              stopped rolling and the pin can retire (the docs' note
+#              follows); a rolling pulse means the pin stays load-bearing.
+#              Never fatal.
 #
 # Fidelity (what makes the measurement about the LEG's compile, not some
 # other TU): the source is the factory's own pinned roll
@@ -57,8 +65,9 @@
 # (macos-arm64|macos-x86_64 — asserted against the runner's own
 # Platform, so a probe on the wrong host fails by name). Run from the
 # factory checkout root (build/lib + contract.yml read here). Writes
-# probe-output.txt + a work dir; exit 0 = controls stable (subject
-# deviation reported); 1 = a control rolled or the rig broke.
+# probe-output.txt + a work dir; exit 0 = controls + subject stable (the
+# shipped pin holds where it rides); 1 = an arm rolled, the pin was
+# dropped, or the rig broke.
 set -euo pipefail
 
 for v in GH_TOKEN RUBY_VERSION HOST_ID; do
@@ -212,19 +221,34 @@ recompile() {
   distinct_n=$(sort -u "$sums" | wc -l | tr -d ' ')
 }
 
-red=0
-
-# --- control arm: the recorded stabilizer must stabilize -----------------
-gen_extconf "$tree/.bundle/gems/bigdecimal-4.0.1/ext/bigdecimal"
-recompile control-novec "$tree/.bundle/gems/bigdecimal-4.0.1/ext/bigdecimal" bigdecimal.o bigdecimal.c 10 -fno-vectorize
-if [ "$distinct_n" = "1" ]; then
-  say "== control arm (-fno-vectorize): byte-stable 10/10 — the stabilizer holds"
-else
-  echo "::error::control arm rolled ($distinct_n distinct of 10 with -fno-vectorize) — the probe environment moved (header/flag/SDK leak); every measurement in this run is void"
-  red=1
+# --- the shipped ext pin, applied by the factory's own entry point -------
+# Resolve the bigdecimal ext dir the same union of layouts the factory pin
+# accepts (the bundled-gem line on ruby 3.4+, the in-tree ext on ruby
+# 3.3), then let BuildPasses.apply_codegen_pins! pin the tree exactly as
+# the shipped darwin-arm64 build's prepare does — the probe never
+# re-spells the flag, it reads the pinned value back out of the tree.
+shopt -s nullglob
+bigd_dirs=( "$tree"/.bundle/gems/bigdecimal-*/ext/bigdecimal "$tree"/ext/bigdecimal )
+shopt -u nullglob
+[ "${#bigd_dirs[@]}" -eq 1 ] || {
+  echo "::error::expected exactly one bigdecimal ext dir in the roll, found ${#bigd_dirs[@]} — the roll's layout moved"; exit 1; }
+bigd_dir="${bigd_dirs[0]}"
+ruby -Ibuild/lib -e '
+  require "tebako_runtime_builder"
+  TebakoRuntimeBuilder::BuildPasses.apply_codegen_pins!(
+    TebakoRuntimeBuilder::Platform.new("darwin"), ARGV[0])
+' "$tree" >> "$out"
+pin_flags=$(ruby -e 'print File.read(ARGV[0]).scan(/^\$CFLAGS << "([^"]+)"/).flatten.join(" ")' \
+  "$bigd_dir/extconf.rb")
+say "== bigdecimal ext: ${bigd_dir#"$tree"/} (shipped ext pin read-back: '${pin_flags# }')"
+if [ "$HOST_ID" = "macos-arm64" ] && [ -z "$pin_flags" ]; then
+  echo "::error::the darwin-arm64 -fno-vectorize pin did not land in bigdecimal's extconf.rb — it was dropped from BuildPasses.apply_codegen_pins! (or the roll's layout moved): the shipped macos-arm64 leg would build WITHOUT its #390 codegen pin"
+  exit 1
 fi
 
-# --- controls: the deviation's boundary ----------------------------------
+red=0
+
+# --- controls: the drift class's boundary --------------------------------
 for spec in "nkf:$tree/.bundle/gems/nkf-0.2.0/ext/nkf:nkf.o:nkf.c" \
             "cparse:$(echo "$tree"/.bundle/gems/racc-*/ext/racc/cparse):cparse.o:cparse.c"; do
   name=${spec%%:*}; rest=${spec#*:}; dir=${rest%%:*}; rest=${rest#*:}; obj=${rest%%:*}; src=${rest##*:}
@@ -238,14 +262,31 @@ for spec in "nkf:$tree/.bundle/gems/nkf-0.2.0/ext/nkf:nkf.o:nkf.c" \
   fi
 done
 
-# --- subject: the named deviation's pulse ---------------------------------
-recompile subject-bigdecimal "$tree/.bundle/gems/bigdecimal-4.0.1/ext/bigdecimal" bigdecimal.o bigdecimal.c 30
+# --- subject: bigdecimal.c under the SHIPPED flag set --------------------
+gen_extconf "$bigd_dir"
+# The extconf run leaves mkmf's generated Makefile behind: record its
+# CFLAGS line as the pin-carriage evidence (the flag lands after
+# $(optflags) — mkmf appends extconf's $CFLAGS there, lib/mkmf.rb).
+[ -f "$bigd_dir/Makefile" ] ||
+  { echo "::error::no generated Makefile in $bigd_dir after extconf — mkmf's create_makefile shape moved"; exit 1; }
+grep '^CFLAGS' "$bigd_dir/Makefile" | sed 's/^/== ext Makefile: /' >> "$out"
+# shellcheck disable=SC2086 # the read-back pin flags are a flag list, word-splitting intended
+recompile subject-bigdecimal "$bigd_dir" bigdecimal.o bigdecimal.c 30 $pin_flags
 if [ "$distinct_n" = "1" ]; then
-  say "== subject bigdecimal: byte-stable 30/30 — the #390 deviation is ABSENT on this toolchain (the upstream fix or a toolchain move landed; docs/reproducible.md's named-deviation row can retire)"
-  echo "::notice::bigdecimal.c is byte-stable 30/30 on $(clang --version | head -1) — the named deviation (tebako-runtime-ruby#390) is absent on this toolchain"
+  say "== subject bigdecimal (shipped flag set): byte-stable 30/30 — the #390 codegen pin holds on $(clang --version | head -1)"
 else
-  say "== subject bigdecimal: $distinct_n distinct of 30 — the #390 deviation stands (Apple clang 16's loop-vectorizer roll, llvm/llvm-project#245566): reported, tracked, confined to this TU"
-  echo "::warning::bigdecimal.c rolled: $distinct_n distinct objects of 30 recompiles — the named deviation (tebako-runtime-ruby#390, llvm/llvm-project#245566) on $HOST_ID; confined to bigdecimal.c by the control arms above"
+  echo "::error::subject bigdecimal rolled under the SHIPPED flag set ($distinct_n distinct of 30, pin flags '${pin_flags# }') — the darwin-arm64 -fno-vectorize pin was dropped mid-line, or this TU rolls even pinned (tebako-runtime-ruby#390): no named deviation remains, this is a hard gate"
+  red=1
+fi
+
+# --- pulse: the pin's retirement signal (never fatal) ---------------------
+recompile pulse-bigdecimal "$bigd_dir" bigdecimal.o bigdecimal.c 10
+if [ "$distinct_n" = "1" ]; then
+  say "== pulse bigdecimal (no ext pin): byte-stable 10/10 — the toolchain stopped rolling; the #390 pin can retire (docs/reproducible.md's note follows)"
+  echo "::notice::bigdecimal.c is byte-stable 10/10 WITHOUT the -fno-vectorize pin on $(clang --version | head -1) — the upstream roll (llvm/llvm-project#245566) is absent here; the darwin-arm64 codegen pin can retire"
+else
+  say "== pulse bigdecimal (no ext pin): $distinct_n distinct of 10 — the upstream roll stands (llvm/llvm-project#245566); the #390 pin stays load-bearing"
+  echo "::notice::bigdecimal.c rolled $distinct_n/10 WITHOUT the pin on $(clang --version | head -1) — the upstream llvm roll stands; the darwin-arm64 -fno-vectorize pin stays load-bearing"
 fi
 
 say "== probe done (verdict: $([ "$red" -eq 0 ] && echo green || echo red))"
