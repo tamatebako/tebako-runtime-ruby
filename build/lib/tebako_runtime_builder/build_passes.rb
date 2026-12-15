@@ -40,10 +40,11 @@ module TebakoRuntimeBuilder
   #                    libtebako-fs.a for the toolchain link; on msys also
   #                    apply the shared-build set (issue #40: the DLL export
   #                    fragment, the exe link order, the mkexports baseruby
-  #                    rewrite, miniruby's static library set) and guard the
+  #                    rewrite, miniruby's static library set), guard the
   #                    dir.c glob_opendir capacity hint + the io.c
-  #                    rb_w32_fd_is_text dispatch against libtfs handles
-  #                    (the hot-patches below)
+  #                    rb_w32_fd_is_text dispatch against libtfs handles, and
+  #                    backport the ext/openssl provider raw-key path for the
+  #                    pre-3.3.3 bundled openssl gem (the hot-patches below)
   #   postconfigure -- substitute S["MAINLIBS"] in the generated
   #                    config.status (the deferred patch of the canonical set)
   #   toolchain     -- make + make install, stash the pristine ruby
@@ -132,6 +133,177 @@ module TebakoRuntimeBuilder
     C
 
     MSYS_FD_IS_TEXT_MARKER = "tfs_fd_is_text"
+
+    # msys ext/openssl raw-key provider backport ------------------------------
+    #
+    # ruby 3.3.3-3.4.9 bundle an openssl gem predating ruby/openssl's
+    # provider raw-key rewrite (3.3.1 in ruby 3.4.8/3.4.9, 3.3.0 in 3.4.7,
+    # 3.2.0 in 3.3.3): ossl_pkey_new_raw_{private,public}_key resolve the
+    # algorithm through EVP_PKEY_asn1_find_str + EVP_PKEY_asn1_get0_info
+    # unconditionally. Both were deprecated in OpenSSL 3.0 and REMOVED from
+    # OpenSSL 4.x -- MSYS2's clangarm64 openssl 4.1.1 libcrypto.a defines
+    # neither (llvm-nm: 0 hits), while the windows/arm64 leg links that
+    # static library because the libtfs-deps package ships only x64 archives
+    # (its OpenSSL 3.6.0 headers are arch-neutral and still deploy). The
+    # ruby DLL link therefore dies on the undefined pair on windows/arm64
+    # for those lines (tebako-runtime-ruby run 49299735788, ruby 3.4.8/3.4.9
+    # arm64 legs). openssl gem 3.3.3 (ruby 3.4.10+) routes OpenSSL >= 3.0
+    # (OSSL_USE_PROVIDER) through EVP_PKEY_new_raw_{private,public}_key_ex,
+    # which 4.x still exports; this hot-patch backports that upstream shape
+    # to the older gem layout. Content-keyed: lines that already carry the
+    # provider path pass through; an unexpected layout raises loudly.
+    MSYS_OSSL_PKEY_PROVIDER_MARKER = "EVP_PKEY_new_raw_private_key_ex"
+    MSYS_OSSL_PKEY_OLD_CALL = "EVP_PKEY_asn1_find_str(NULL, RSTRING_PTR(type)"
+
+    MSYS_OSSL_PKEY_GUARD_ANCHOR = <<~C.chomp
+      #ifdef HAVE_EVP_PKEY_NEW_RAW_PRIVATE_KEY
+      /*
+       *  call-seq:
+       *      OpenSSL::PKey.new_raw_private_key(algo, string) -> PKey
+       *
+       * See the OpenSSL documentation for EVP_PKEY_new_raw_private_key()
+       */
+    C
+
+    MSYS_OSSL_PKEY_GUARD_REPLACEMENT = <<~C.chomp
+      #ifdef HAVE_EVP_PKEY_NEW_RAW_PRIVATE_KEY
+
+      #ifndef OSSL_USE_PROVIDER
+      static int
+      lookup_pkey_type(VALUE type)
+      {
+          const EVP_PKEY_ASN1_METHOD *ameth;
+          int pkey_id;
+
+          StringValue(type);
+          /*
+           * XXX: EVP_PKEY_asn1_find_str() looks up a PEM type string. Should we use
+           * OBJ_txt2nid() instead (and then somehow check if the NID is an acceptable
+           * EVP_PKEY type)?
+           * It is probably fine, though, since it can handle all algorithms that
+           * support raw keys in 1.1.1: { X25519, X448, ED25519, ED448, HMAC }.
+           */
+          ameth = EVP_PKEY_asn1_find_str(NULL, RSTRING_PTR(type), RSTRING_LENINT(type));
+          if (!ameth)
+              ossl_raise(ePKeyError, "algorithm %"PRIsVALUE" not found", type);
+          EVP_PKEY_asn1_get0_info(&pkey_id, NULL, NULL, NULL, NULL, ameth);
+          return pkey_id;
+      }
+      #endif
+
+      /*
+       *  call-seq:
+       *      OpenSSL::PKey.new_raw_private_key(algo, string) -> PKey
+       *
+       * See the OpenSSL documentation for EVP_PKEY_new_raw_private_key()
+       */
+    C
+
+    MSYS_OSSL_PKEY_OLD_PRIVATE = <<~C.chomp
+      static VALUE
+      ossl_pkey_new_raw_private_key(VALUE self, VALUE type, VALUE key)
+      {
+          EVP_PKEY *pkey;
+          const EVP_PKEY_ASN1_METHOD *ameth;
+          int pkey_id;
+          size_t keylen;
+
+          StringValue(type);
+          StringValue(key);
+          ameth = EVP_PKEY_asn1_find_str(NULL, RSTRING_PTR(type), RSTRING_LENINT(type));
+          if (!ameth)
+              ossl_raise(ePKeyError, "algorithm %"PRIsVALUE" not found", type);
+          EVP_PKEY_asn1_get0_info(&pkey_id, NULL, NULL, NULL, NULL, ameth);
+
+          keylen = RSTRING_LEN(key);
+
+          pkey = EVP_PKEY_new_raw_private_key(pkey_id, NULL, (unsigned char *)RSTRING_PTR(key), keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_private_key");
+
+          return ossl_pkey_new(pkey);
+      }
+    C
+
+    MSYS_OSSL_PKEY_NEW_PRIVATE = <<~C.chomp
+      static VALUE
+      ossl_pkey_new_raw_private_key(VALUE self, VALUE type, VALUE key)
+      {
+          EVP_PKEY *pkey;
+          size_t keylen;
+
+          StringValue(key);
+          keylen = RSTRING_LEN(key);
+
+      #ifdef OSSL_USE_PROVIDER
+          pkey = EVP_PKEY_new_raw_private_key_ex(NULL, StringValueCStr(type), NULL,
+                                                 (unsigned char *)RSTRING_PTR(key),
+                                                 keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_private_key_ex");
+      #else
+          int pkey_id = lookup_pkey_type(type);
+          pkey = EVP_PKEY_new_raw_private_key(pkey_id, NULL, (unsigned char *)RSTRING_PTR(key), keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_private_key");
+      #endif
+
+          return ossl_pkey_new(pkey);
+      }
+    C
+
+    MSYS_OSSL_PKEY_OLD_PUBLIC = <<~C.chomp
+      static VALUE
+      ossl_pkey_new_raw_public_key(VALUE self, VALUE type, VALUE key)
+      {
+          EVP_PKEY *pkey;
+          const EVP_PKEY_ASN1_METHOD *ameth;
+          int pkey_id;
+          size_t keylen;
+
+          StringValue(type);
+          StringValue(key);
+          ameth = EVP_PKEY_asn1_find_str(NULL, RSTRING_PTR(type), RSTRING_LENINT(type));
+          if (!ameth)
+              ossl_raise(ePKeyError, "algorithm %"PRIsVALUE" not found", type);
+          EVP_PKEY_asn1_get0_info(&pkey_id, NULL, NULL, NULL, NULL, ameth);
+
+          keylen = RSTRING_LEN(key);
+
+          pkey = EVP_PKEY_new_raw_public_key(pkey_id, NULL, (unsigned char *)RSTRING_PTR(key), keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_public_key");
+
+          return ossl_pkey_new(pkey);
+      }
+    C
+
+    MSYS_OSSL_PKEY_NEW_PUBLIC = <<~C.chomp
+      static VALUE
+      ossl_pkey_new_raw_public_key(VALUE self, VALUE type, VALUE key)
+      {
+          EVP_PKEY *pkey;
+          size_t keylen;
+
+          StringValue(key);
+          keylen = RSTRING_LEN(key);
+
+      #ifdef OSSL_USE_PROVIDER
+          pkey = EVP_PKEY_new_raw_public_key_ex(NULL, StringValueCStr(type), NULL,
+                                                (unsigned char *)RSTRING_PTR(key),
+                                                keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_public_key_ex");
+      #else
+          int pkey_id = lookup_pkey_type(type);
+          pkey = EVP_PKEY_new_raw_public_key(pkey_id, NULL, (unsigned char *)RSTRING_PTR(key), keylen);
+          if (!pkey)
+              ossl_raise(ePKeyError, "EVP_PKEY_new_raw_public_key");
+      #endif
+
+          return ossl_pkey_new(pkey);
+      }
+    C
 
     # msys shared build (issue #40) ------------------------------------------
     #
@@ -517,7 +689,9 @@ module TebakoRuntimeBuilder
       # guards still awaiting source-side absorption (the dir.c
       # glob_opendir capacity-hint guard and the io.c rb_w32_fd_is_text
       # dispatch; audited absent from the v0.2.26 released tree -- the
-      # #114 windows boot smoke segfaulted without them).
+      # #114 windows boot smoke segfaulted without them) and the ext/openssl
+      # provider raw-key backport for the pre-3.3.3 bundled openssl gem on
+      # OpenSSL 4.x (MSYS_OSSL_PKEY_* above).
       #
       # The dlmap extraction workaround is GONE: the released source
       # routes dln.c through tebako_fs_dlmap2file (tamatebako/ruby
@@ -528,6 +702,7 @@ module TebakoRuntimeBuilder
       def hotfix_msys!(platform, ruby_source_dir, deps_lib_dir, ruby_ver) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
         hotfix_msys_glob_opendir!(File.join(ruby_source_dir, "dir.c"))
         hotfix_msys_fd_is_text!(File.join(ruby_source_dir, "io.c"))
+        hotfix_msys_openssl_pkey!(File.join(ruby_source_dir, "ext", "openssl", "ossl_pkey.c"))
         strip_scoped_archive_dll_exports!(deps_lib_dir)
         write_dll_exports_fragment!(ruby_source_dir, deps_lib_dir)
         hotfix_msys_dll_exports!(File.join(ruby_source_dir, "cygwin", "GNUmakefile.in"))
@@ -570,6 +745,40 @@ module TebakoRuntimeBuilder
 
         puts "   ... guarding dir.c glob_opendir capacity hint against libtfs dir handles (msys)"
         File.write(dir_c, contents.sub(MSYS_GLOB_OPENDIR_ANCHOR, MSYS_GLOB_OPENDIR_GUARDED))
+      end
+
+      # Backport openssl gem 3.3.3's provider-aware raw-key constructors
+      # (MSYS_OSSL_PKEY_* above) into the older bundled gem layout. Same
+      # shape as the other msys hot-patches: idempotent on re-run (the
+      # pass-2 overlay re-runs prepare), content-keyed (lines already on the
+      # provider path pass through untouched; a drifted layout fails loudly).
+      def hotfix_msys_openssl_pkey!(ossl_pkey_c) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+        unless File.exist?(ossl_pkey_c)
+          raise TebakoRuntimeBuilder::Error.new("Could not patch #{ossl_pkey_c} because it does not exist.", 107)
+        end
+
+        contents = File.read(ossl_pkey_c)
+        return if contents.include?(MSYS_OSSL_PKEY_PROVIDER_MARKER)
+        return unless contents.include?(MSYS_OSSL_PKEY_OLD_CALL)
+
+        counts = {
+          "provider guard" => contents.scan(MSYS_OSSL_PKEY_GUARD_ANCHOR).length,
+          "raw private key" => contents.scan(MSYS_OSSL_PKEY_OLD_PRIVATE).length,
+          "raw public key" => contents.scan(MSYS_OSSL_PKEY_OLD_PUBLIC).length
+        }
+        unless counts.values.all? { |count| count == 1 }
+          raise TebakoRuntimeBuilder::Error.new(
+            "#{ossl_pkey_c}: expected one raw-key anchor of each shape, found #{counts} -- " \
+            "the pre-patched ext/openssl changed; revisit the msys OpenSSL 4.x raw-key hot-patch", 130
+          )
+        end
+
+        puts "   ... backporting the openssl gem provider raw-key path in ext/openssl/ossl_pkey.c (msys)"
+        patched = contents
+                  .sub(MSYS_OSSL_PKEY_GUARD_ANCHOR, MSYS_OSSL_PKEY_GUARD_REPLACEMENT)
+                  .sub(MSYS_OSSL_PKEY_OLD_PRIVATE, MSYS_OSSL_PKEY_NEW_PRIVATE)
+                  .sub(MSYS_OSSL_PKEY_OLD_PUBLIC, MSYS_OSSL_PKEY_NEW_PUBLIC)
+        File.write(ossl_pkey_c, patched)
       end
 
       # Dispatch rb_w32_fd_is_text for libtfs token fds through
