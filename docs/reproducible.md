@@ -173,10 +173,12 @@ One dispatch proves one leg, in five jobs:
    both toolchain blocks, and uploads BOTH arms' full artifacts so the
    byte-level audit (which in-image file, which section) needs no local
    rebuild. `verdict.json` rides every run. A deviation NEVER mutes a
-   row: on a leg whose per-leg table entry carries a named deviation
-   (macos-arm64's image row today), the red row's note names the
-   tracking issue — a red verdict opens a named follow-up, never a
-   quiet edit.
+   row: on a leg whose per-leg table entry carries a named deviation,
+   the red row's note names the tracking issue — a red verdict opens a
+   named follow-up, never a quiet edit. (macos-arm64's image row left
+   the deviation table at the owner's option-A pin, #390: the shipped
+   build carries `-fno-vectorize` on the bigdecimal ext, so the row is a
+   plain hard gate again.)
 
 5. **cleanup** — deletes the cold arm's ref.
 
@@ -195,26 +197,34 @@ rolls equal-cost SIMD lane/register choices **per compiler invocation**
 on bigdecimal.c ([llvm/llvm-project#245566](https://github.com/llvm/llvm-project/issues/245566)
 — 49 distinct objects of 50 in-job recompiles on one runner;
 `-fno-vectorize` stabilizes, clang 15 and stock clang 22 are
-byte-stable). A full twin-run answers "did the shipped bytes drift"; the
-probe job answers "does the compiler roll on this runner today" in about
-fifteen minutes, and it watches the class boundary. It runs on a macos
-runner of the leg's arch with:
+byte-stable). The owner's option-A call pins it: the shipped darwin-arm64
+build carries `-fno-vectorize` on the bigdecimal ext
+(`BuildPasses.apply_codegen_pins!` at prepare — scoped to the one ext on
+the one leg, at the cost of that ext building without the loop
+vectorizer there). A full twin-run answers "did the shipped bytes
+drift"; the probe job answers "does the compiler roll on this runner
+today, under the shipped flag set" in about fifteen minutes, and it
+watches the class boundary. It runs on a macos runner of the leg's arch
+with:
 
 - **the subject** — bigdecimal.c from the factory's own pinned roll
   (sha256-verified against the source release's SHA256SUMS), configured
   with the factory's triplet + `-mcpu` pin flowed from the builder
-  model, recompiled 30× with the leg's own flags. A roll is the NAMED
-  deviation: reported with its distinct-object count, never fatal while
-  confined to this TU. A byte-stable subject means the toolchain stopped
-  rolling — the deviation retires (the per-leg row follows).
+  model, the tree pinned by the factory's own `apply_codegen_pins!`
+  entry point and the flags read back out of the pinned extconf.rb —
+  recompiled 30× with the leg's SHIPPED flags. A roll is RED by name:
+  the pin was dropped, or the TU rolls even pinned. No named deviation
+  remains.
 - **the controls** — nkf.c and racc's cparse.c (two of #390's seven
   drifted bundles; their class was the ld mtime hash, pinned at
   `-Wl,-S` — their COMPILE must be rock-stable), 10 recompiles each. A
   roll is RED: the drift class widened past bigdecimal.c — a new defect,
-  not the deviation.
-- **the control arm** — bigdecimal.c with `-fno-vectorize`, 10
-  recompiles: the recorded stabilizer must hold, or the probe
-  environment itself moved and every measurement is void — RED by name.
+  not a deviation.
+- **the pulse** — bigdecimal.c WITHOUT the ext pin (the roll's raw
+  configure line), 10 recompiles, informational only: the pin's
+  retirement signal. A byte-stable pulse means the toolchain stopped
+  rolling and the pin can retire; a rolling pulse means the pin stays
+  load-bearing.
 
 The probe output (silicon, compiler, the exact compile lines, the
 per-pass digests) uploads as the `codegen-probe-*` artifact.
@@ -245,7 +255,7 @@ hand-counted diffs).
 | linux-musl × x86_64 | published bytes (unsigned) | pending | — |
 | linux-musl × arm64 | published bytes (unsigned) | pending | — |
 | macos × x86_64 | pre-signing digest (codesign rewrites the published exe) | pending — the arm64 E3 pair found the rss gemspec's writer-fingerprint leak (#384), a deploy-recipe class every macos leg shares; normalized to the shipped rubygems at deploy (#385). The arm64 E5 pair found the ld bundle-UUID drift class (#390: the new ld hashes the link-time N_OSO stabs' per-build .o mtimes into each bundle's `LC_UUID`, and the ad-hoc CDHash follows) — a link class every darwin leg shares; pinned `-Wl,-S` on the darwin bundle links, acceptance re-runs pending; brew floats recorded-not-pinned | — |
-| macos × arm64 | pre-signing digest (codesign rewrites the published exe) | pending — the E3 twin-run found the rss gemspec's writer-fingerprint leak (#384: `s.rubygems_version` 3.4.20 vs 4.0.2 across the pair); normalized to the shipped rubygems at deploy (#385). The E5 twin-run (#390) found the extension-bundle drift: 7 bundles differed, 6 in `LC_UUID`+CDHash only (the ld mtime-hash class above — the exe is immune via its `ld_classic` link), pinned `-Wl,-S` on the darwin bundle links and `-mcpu=apple-m1` against Apple clang's host-cpu default. bigdecimal's residual `.text` variance is a NAMED DEVIATION: Apple clang 16's loop vectorizer rolls equal-cost SIMD lane/register choices per invocation on bigdecimal.c (proven per-process — 49 distinct `.o` of 50 in-job recompiles on one runner; `-fno-vectorize` stabilizes, `-fno-slp-vectorize`/`-O2`/`-frandom-seed` do not; clang 15 is stable 20/20 on identical flags). Semantically equivalent bytes; the byte-identity claim for this leg excludes that one file's `.text` until the upstream fix or a per-TU `-fno-vectorize` patch lands; brew floats recorded-not-pinned | runs [45115623412](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115623412) + [45115627353](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115627353) (the E3 finding); runs [45343542975](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343542975) + [45343546625](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343546625) (the E5 finding) |
+| macos × arm64 | pre-signing digest (codesign rewrites the published exe) | pending — the E3 twin-run found the rss gemspec's writer-fingerprint leak (#384: `s.rubygems_version` 3.4.20 vs 4.0.2 across the pair); normalized to the shipped rubygems at deploy (#385). The E5 twin-run (#390) found the extension-bundle drift: 7 bundles differed, 6 in `LC_UUID`+CDHash only (the ld mtime-hash class above — the exe is immune via its `ld_classic` link), pinned `-Wl,-S` on the darwin bundle links and `-mcpu=apple-m1` against Apple clang's host-cpu default. bigdecimal's residual `.text` variance is RETIRED at the owner's option-A pin (#390): the shipped build carries `-fno-vectorize` on the bigdecimal ext (`BuildPasses.apply_codegen_pins!` at prepare, darwin-arm64 only — the cost is that one ext built without the loop vectorizer on this leg), so the image row is a plain hard gate again. The mechanism stays as provenance: Apple clang 16's loop vectorizer rolls equal-cost SIMD lane/register choices per invocation on bigdecimal.c (llvm/llvm-project#245566 — 49 distinct `.o` of 50 in-job recompiles on one runner; `-fno-vectorize` stabilizes, `-fno-slp-vectorize`/`-O2`/`-frandom-seed` do not; clang 15 is stable 20/20 on identical flags); brew floats recorded-not-pinned | runs [45115623412](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115623412) + [45115627353](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115627353) (the E3 finding); runs [45343542975](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343542975) + [45343546625](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343546625) (the E5 finding) |
 | windows × ucrt64 | published bytes (unsigned today; the compare reads the presign record the day Authenticode arms) | **partial by construction** — MSYS2 recorded-not-pinned: identity claimed only while the pacman resolution stands (the PE timestamp is `SOURCE_DATE_EPOCH`-fixed). The E4 twin-run found the only other leak: the extension-compile `mkmf.log` debris (#384 — 7 shipped build logs embedding random ccXXXXXX.o temp names); swept at the deploy strip (#385), re-run pending | runs [45115688483](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115688483) + [45115693211](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115693211) (the finding) |
 | windows × ucrt-arm64 | published bytes (unsigned today; same presign handling) | partial by construction — as ucrt64 (the same E4 pair found the debris class; the sweep runs on every leg, re-run pending) | — |
 

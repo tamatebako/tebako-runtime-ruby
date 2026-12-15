@@ -577,6 +577,85 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
     end
   end
 
+  # The darwin-arm64 bigdecimal codegen pin (tebako-runtime-ruby#390,
+  # llvm/llvm-project#245566): Apple clang 16's loop vectorizer re-rolls
+  # equal-cost SIMD choices on bigdecimal.c per invocation, drifting the
+  # shipped macos-arm64 image bytes between identical builds. prepare pins
+  # the ext's codegen (-fno-vectorize via the extconf.rb $CFLAGS append,
+  # ahead of create_makefile) on macos-arm64 only.
+  describe ".apply_codegen_pins! (darwin-arm64 bigdecimal pin, #390)" do
+    let(:bundled_rel) { File.join(".bundle", "gems", "bigdecimal-4.0.1", "ext", "bigdecimal", "extconf.rb") }
+    let(:intree_rel) { File.join("ext", "bigdecimal", "extconf.rb") }
+    let(:darwin_arm64) { TebakoRuntimeBuilder::Platform.new("darwin23", "arm64") }
+    let(:extconf_body) do
+      <<~RUBY
+        # frozen_string_literal: false
+        require 'mkmf'
+        have_header("float.h")
+        create_makefile('bigdecimal') {|mf|
+          mf << "BIGDECIMAL_RB = $(srcdir)/lib/bigdecimal.rb\\n"
+        }
+      RUBY
+    end
+
+    def write_bigdecimal_extconf(rel_path, body)
+      path = File.join(ruby_src, rel_path)
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, body)
+      path
+    end
+
+    it "appends -fno-vectorize to $CFLAGS ahead of create_makefile (the bundled-gem layout, ruby 3.4+)" do
+      extconf = write_bigdecimal_extconf(bundled_rel, extconf_body)
+      described_class.apply_codegen_pins!(darwin_arm64, ruby_src)
+
+      contents = File.read(extconf)
+      expect(contents).to include('$CFLAGS << " -fno-vectorize"')
+      expect(contents.index('$CFLAGS << " -fno-vectorize"')).to be < contents.index("create_makefile('bigdecimal')")
+      expect(contents).to include("tebako-runtime-ruby#390")
+    end
+
+    it "pins the in-tree ext layout (the ruby 3.3 line)" do
+      extconf = write_bigdecimal_extconf(intree_rel, extconf_body)
+      described_class.apply_codegen_pins!(darwin_arm64, ruby_src)
+
+      expect(File.read(extconf)).to include('$CFLAGS << " -fno-vectorize"')
+    end
+
+    it "is idempotent across a prepare re-run" do
+      extconf = write_bigdecimal_extconf(bundled_rel, extconf_body)
+      described_class.apply_codegen_pins!(darwin_arm64, ruby_src)
+      expect { described_class.apply_codegen_pins!(darwin_arm64, ruby_src) }.not_to raise_error
+      expect(File.read(extconf).scan('$CFLAGS << " -fno-vectorize"').length).to eq(1)
+    end
+
+    it "fails loudly when no bigdecimal extconf.rb exists (the roll's layout changed)" do
+      expect { described_class.apply_codegen_pins!(darwin_arm64, ruby_src) }
+        .to raise_error(TebakoRuntimeBuilder::Error, /exactly one bigdecimal extconf\.rb/)
+    end
+
+    it "fails loudly when both layouts exist (the roll's layout changed)" do
+      write_bigdecimal_extconf(bundled_rel, extconf_body)
+      write_bigdecimal_extconf(intree_rel, extconf_body)
+      expect { described_class.apply_codegen_pins!(darwin_arm64, ruby_src) }
+        .to raise_error(TebakoRuntimeBuilder::Error, /exactly one bigdecimal extconf\.rb/)
+    end
+
+    it "fails loudly when the create_makefile anchor moved (bigdecimal's extconf.rb changed)" do
+      write_bigdecimal_extconf(bundled_rel, "require 'mkmf'\nhave_header(\"float.h\")\n")
+      expect { described_class.apply_codegen_pins!(darwin_arm64, ruby_src) }
+        .to raise_error(TebakoRuntimeBuilder::Error, /anchor/)
+    end
+
+    it "leaves every other platform's tree untouched" do
+      extconf = write_bigdecimal_extconf(bundled_rel, extconf_body)
+      described_class.apply_codegen_pins!(TebakoRuntimeBuilder::Platform.new("darwin23", "x86_64"), ruby_src)
+      described_class.apply_codegen_pins!(TebakoRuntimeBuilder::Platform.new("x86_64-linux-gnu", "x86_64"), ruby_src)
+      described_class.apply_codegen_pins!(TebakoRuntimeBuilder::Platform.new("aarch64-linux-musl", "aarch64"), ruby_src)
+      expect(File.read(extconf)).to eq(extconf_body)
+    end
+  end
+
   describe ".prepare msys io.c fd_is_text dispatch" do
     let(:io_c) { File.join(ruby_src, "io.c") }
 
