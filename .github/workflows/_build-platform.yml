@@ -1236,8 +1236,19 @@ jobs:
       # bump is an edit to ./Brewfile in a PR, never a surprise.
       - name: Install brew packages
         if: matrix.env.os == 'macos'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          brew bundle --no-upgrade -f
+          # brew fetches die on transient upstream stalls (gnu.org readline
+          # / libunistring downloads — tebako-runtime-ruby#454): bounded
+          # retry, same contract as the pacman step above. brew bundle is
+          # idempotent, so a re-attempt resumes the incomplete formulas; a
+          # real brew failure still exits 1 by name after the last attempt.
+          for attempt in 1 2 3 4; do
+            brew bundle --no-upgrade -f && break
+            [ "$attempt" -lt 4 ] && sleep $((2 ** attempt)) || exit 1
+          done
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
 
       # The macos legs once consumed the runner image's rustc, which
@@ -2561,8 +2572,32 @@ jobs:
           # jobs/rerun API starts a fresh attempt inside this run, and
           # the gate below substitutes needs.*.result for the refired
           # legs with this step's API re-verification.
-          cancelled_ids="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=200" \
-            --jq '.jobs[] | select(.conclusion == "cancelled") | .id')"
+          # The jobs listing is PAGINATED: GitHub's API answers 502 for a
+          # single large page (a catalog run's 80+ jobs 502 at
+          # per_page>=80 — measured: per_page=50/60 OK, 80/83/200 all
+          # 502). Read 50 per page with a bounded retry, collect every
+          # cancelled id across pages.
+          fetch_jobs_page() {
+            local p="$1" out a
+            for a in 1 2 3 4; do
+              if out="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50&page=$p" 2>/dev/null)"; then
+                printf '%s' "$out"; return 0
+              fi
+              sleep $((2 ** a))
+            done
+            return 1
+          }
+          cancelled_ids=""
+          page=1
+          while :; do
+            data="$(fetch_jobs_page "$page")" || { echo "::error::the jobs API is unreachable after retries (page $page)"; exit 1; }
+            ids="$(jq -r '.jobs[] | select(.conclusion == "cancelled") | .id' <<<"$data")"
+            [ -n "$ids" ] && cancelled_ids="${cancelled_ids}"$'\n'"${ids}"
+            count="$(jq -r '.jobs | length' <<<"$data")"
+            [ "$count" -lt 50 ] && break
+            page=$((page + 1))
+          done
+          cancelled_ids="$(printf '%s\n' "$cancelled_ids" | sed '/^$/d')"
           if [ -z "$cancelled_ids" ]; then
             echo "no cancelled legs — nothing to re-fire"
             echo "refired=false" >> "$GITHUB_OUTPUT"
