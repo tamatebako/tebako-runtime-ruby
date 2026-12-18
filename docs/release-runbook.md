@@ -77,6 +77,45 @@ the versions whose tarballs moved** (the two pins' SHA256SUMS decide), on every
 platform. No manual dispatch is needed; the `repository_dispatch 'tebako
 release'` route exists for back-compat only.
 
+### Publishing topology and the 1000-asset cap
+
+A GitHub release object caps at **1000 assets**. Since the dual-signature
+transition every served name ships as itself + `.asc` + `.pqc.asc` (3x the
+package files): a 5-line `full` publish wants ~1260 assets and would wedge
+mid-fleet — it did on v0.17.25 (run 50269551061: the object reached exactly
+1000 assets and the windows/macos sign legs failed closed on `file_count`).
+
+The coordinator's `plan` job therefore shards **any multi-line selection**
+(`full`, `tidy`, `catalog`, or a comma list, no `release_tag` override) per
+ruby line × platform: `v<VERSION>-ruby<line>-<platform>` (e.g.
+`v0.17.25-ruby4.0-linux-gnu`), each object ~70–200 assets. A single-line
+selection or an explicit `release_tag` stays one shard (`v<VERSION>`). The
+resolver already tries the per-line×platform tag, the per-line tag, then
+`v<VERSION>`; registry rows name the shard tag they came from in
+`release.ref`. Locked behaviorally in `spec/build_workflow_spec.rb`.
+
+Republishing after a mid-fleet cap wedge (v0.17.25):
+
+1. Delete the unsharded partial release object, keeping its tag:
+   `gh release delete v<version> --yes --cleanup-tag=false`.
+2. Dispatch `publish.yml` (`ruby_filter=full`, `force_rebuild=true`) on the
+   fixed `main` — `prepare-release` recreates every shard object; all legs
+   are pure creates.
+3. The coordinator renders the registry from every shard tag; merge the bot
+   PR.
+
+### Actions cache budget and retention
+
+The repo cap is **100 GB** and the retention default **7 days** (keep it: an
+entry untouched for 7 days belongs to a superseded source generation and is
+dead weight; the cap's LRU eviction is the hard guard, retention is hygiene).
+Cache keys are `tebako-runtime-<os>-<arch>-<ruby>-<src_sha256>-v<CACHE_VER>`
+(no artifact version — trr#462): one warm set is ~10 GB for the 2-ruby tidy
+matrix and ~25–40 GB for the 5-ruby full matrix, so 100 GB holds ~2 source
+generations. Bump `CACHE_VER` only when the build inputs themselves change;
+never per release. Old-key entries from before a key change are pruned once
+the new key has saved (the version-bearing keys can no longer be hit).
+
 ## The invariants (learned 2026-08-03)
 
 1. **Write a release's assets once.** Fresh-name CREATEs are reliable even

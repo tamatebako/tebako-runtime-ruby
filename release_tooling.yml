@@ -13,4 +13,7 @@
 # v0.5.7: the publish lane carries the exe + env-image SBOMs (runtime-manifest
 #   MINOR 3 sbom block) — the legs stage the documents into runtime-packages/.
 # v0.5.8: signer dedupes pagination-shifted listing targets (tebako-release#32).
-release_tooling: "v0.5.8"
+# v0.5.9: uploader refuses to delete-replace a pre-existing payload asset
+#   whose bytes differ — named conflict, never the 422 delete wedge
+#   (tebako-release#34).
+release_tooling: "v0.5.9"
