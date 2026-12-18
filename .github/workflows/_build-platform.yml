@@ -975,7 +975,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
+          # Keyed on the platform/arch, ruby version, the source tarball
+          # sha256 and CACHE_VER — never on the artifact version: VERSION
+          # moves names, not the built tree, and keying on it cold-missed
+          # every leg on every release-version bump (the tidy validation
+          # legs rebuilt Ruby for 55 min each). The repo's 10 GiB cache
+          # budget also makes one entry per (platform, arch, ruby, source)
+          # the only affordable shape.
+          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
           save-always: true
 
       # The v2 link unit (image era): staged ONCE per platform-arch by
