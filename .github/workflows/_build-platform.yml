@@ -1954,7 +1954,7 @@ jobs:
             alpine:3.21 sh -c '
               set -e
               # git: the Gemfile pins tebako-release from its git
-              # tag (contract.yml release_tooling) — bundler shell-outs.
+              # tag (release_tooling.yml release_tooling) — bundler shell-outs.
               # curl/bash/ca-certificates + clang19-libclang: the magnus
               # fixture gate (issue #192) compiles a magnus extension
               # in-leg — rustup installs the ecosystem pin (flowed from
@@ -2186,7 +2186,7 @@ jobs:
   # upload of the immutable in-run artifact — never a rebuild (the
   # 2026-09-23 wedge cost a full-catalog rebuild before this job
   # existed). The machinery is the tebako-release gem (the Gemfile pins
-  # contract.yml's release_tooling tag); this factory's identity + policy
+  # release_tooling.yml's release_tooling tag); this factory's identity + policy
   # live in scripts/release_adapter.rb.
   #
   # Runner-native on ubuntu-latest for every leg: the uploader is pure

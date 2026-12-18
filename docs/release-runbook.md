@@ -13,7 +13,7 @@ How a runtime release ships under the multi-staged hierarchy. Written after the
 - `publish.yml` — the coordinator (era baselines, audits, slice dispatches).
 - `scripts/release_adapter.rb` — this factory's declaration for the
   tebako-release gem (tamatebako/tebako-release, pinned at
-  `contract.yml`'s `release_tooling`): the per-leg publish jobs' upload +
+  `release_tooling.yml`'s `release_tooling`): the per-leg publish jobs' upload +
   sign and the coordinator's audit run the gem's `tebako-release` exe —
   write-once per-leg asset upload, content skip, convergence loop,
   completeness gate, the spec 09 §5 signer. The machinery is spec-locked
