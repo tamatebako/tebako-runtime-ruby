@@ -27,7 +27,7 @@
 
 # This factory's tebako-release declaration (ecosystem invariant 10: the
 # release machinery's single owner is tamatebako/tebako-release —
-# the gem the Gemfile pins at contract.yml's release_tooling tag). This
+# the gem the Gemfile pins at release_tooling.yml's release_tooling tag). This
 # file declares THIS factory's identity + policy through the gem's
 # adapter seam; the machinery itself is never copied here. The
 # tebako-release exe loads this file before dispatching (upload|sign).

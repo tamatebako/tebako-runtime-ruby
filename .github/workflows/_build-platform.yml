@@ -975,7 +975,20 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build
-          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
+          # Keyed on the platform/arch, ruby version, the source tarball
+          # sha256 and CACHE_VER — never on the artifact version: VERSION
+          # moves names, not the built tree, and keying on it cold-missed
+          # every leg on every release-version bump (the tidy validation
+          # legs rebuilt Ruby for 55 min each). The repo's 10 GiB cache
+          # budget also makes one entry per (platform, arch, ruby, source)
+          # the only affordable shape.
+          key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
+          # Transitional seed: caches written before the artifact-version
+          # segment was dropped from the key carry the same source bytes.
+          # Restore them once under the new key instead of cold-building
+          # Ruby again; the old-key entries are pruned after the migration.
+          restore-keys: |
+            tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
           save-always: true
 
       # The v2 link unit (image era): staged ONCE per platform-arch by
@@ -1954,7 +1967,7 @@ jobs:
             alpine:3.21 sh -c '
               set -e
               # git: the Gemfile pins tebako-release from its git
-              # tag (contract.yml release_tooling) — bundler shell-outs.
+              # tag (release_tooling.yml release_tooling) — bundler shell-outs.
               # curl/bash/ca-certificates + clang19-libclang: the magnus
               # fixture gate (issue #192) compiles a magnus extension
               # in-leg — rustup installs the ecosystem pin (flowed from
@@ -2186,7 +2199,7 @@ jobs:
   # upload of the immutable in-run artifact — never a rebuild (the
   # 2026-09-23 wedge cost a full-catalog rebuild before this job
   # existed). The machinery is the tebako-release gem (the Gemfile pins
-  # contract.yml's release_tooling tag); this factory's identity + policy
+  # release_tooling.yml's release_tooling tag); this factory's identity + policy
   # live in scripts/release_adapter.rb.
   #
   # Runner-native on ubuntu-latest for every leg: the uploader is pure
