@@ -49,9 +49,29 @@ if [ "$(version_of rustc || true)" = "$pin" ] || [ "$(version_of "$CARGO_HOME/bi
   exit 0
 fi
 
-curl -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh
-sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$pin"
+# The macOS runners' DNS has flaked on sh.rustup.rs (curl exit 6) —
+# a bounded retry, same contract as the other in-leg network steps.
+for attempt in 1 2 3 4; do
+  curl -fsSL --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 5 \
+    https://sh.rustup.rs -o /tmp/rustup-init.sh && break
+  [ "$attempt" -lt 4 ] && sleep $((2 ** attempt)) || {
+    echo "prepare-rust-toolchain: sh.rustup.rs unreachable after 4 attempts" >&2
+    exit 1
+  }
+done
+installed=0
+for attempt in 1 2 3; do
+  if sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$pin"; then
+    installed=1
+    break
+  fi
+  sleep $((3 * attempt))
+done
 rm -f /tmp/rustup-init.sh
+[ "$installed" = 1 ] || {
+  echo "prepare-rust-toolchain: rustup init failed after 3 attempts" >&2
+  exit 1
+}
 
 # The version must BE the pin — drift fails closed, the same gate
 # install-rust.sh applies to the baked toolchain (exit 65).
