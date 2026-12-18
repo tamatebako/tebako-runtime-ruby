@@ -983,6 +983,12 @@ jobs:
           # budget also makes one entry per (platform, arch, ruby, source)
           # the only affordable shape.
           key: tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
+          # Transitional seed: caches written before the artifact-version
+          # segment was dropped from the key carry the same source bytes.
+          # Restore them once under the new key instead of cold-building
+          # Ruby again; the old-key entries are pruned after the migration.
+          restore-keys: |
+            tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}${{ steps.prefix-drive.outputs.suffix }}
           save-always: true
 
       # The v2 link unit (image era): staged ONCE per platform-arch by
