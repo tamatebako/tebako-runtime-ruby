@@ -338,4 +338,4 @@ registry_reader_release: "v2.8.28"
 # runtime-manifest MINOR 3 sbom block, the metadata-lane upload, the .sha256 +
 # signature grants, the shard-declared audit expectation) — the legs stage the
 # documents into runtime-packages/ (tebako-runtime-ruby#389).
-release_tooling: "v0.5.7"
+release_tooling: "v0.5.8"
