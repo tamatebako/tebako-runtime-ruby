@@ -23,7 +23,6 @@ shared:
   - scripts/check_contract_version.rb   # the compute-stage preflight gate
   - Gemfile
   - Gemfile.lock
-  - VERSION                 # the tebako version (artifact names)
   - contract.yml            # the contract version (release cards)
   - ci/record-toolchain.sh  # the toolchain-identity recorder every leg's contract sidecar folds
   - .github/matrix.json     # the version/env vocabularies
@@ -69,6 +68,7 @@ validation_only:
 # every platform for zero build signal).
 publish_only:
   - scripts/release_adapter.rb           # this factory's tebako-release declaration (the gem owns the machinery; spec 13 §2a / spec 09 §5)
+  - release_tooling.yml                     # the release-tooling gem pin (Gemfile) — a bump is release-only
   - tools/registry_update.rb               # the registry renderer (spec 04 §2) — the coordinator's release job
   - tpkg-registry.yaml                     # the registry mirror — a bot-PR landing must never trigger build legs
   - .github/workflows/publish.yml          # the release coordinator (dispatch-only)
@@ -76,6 +76,14 @@ publish_only:
   - .github/workflows/probe-bare-launch.yml # the bare-machine launch probe (dispatch-only)
   - .github/workflows/reproduce.yml         # the reproducibility verifier (dispatch/schedule-only; the rebuild call is publish=false by construction)
   - ci/reproduce-verdict.sh                 # its verdict renderer — consumed by the verification flow, never read by a build leg
+
+# Metadata-only inputs — release names and the release-tooling pin. A
+# change here moves artifact names or release tooling, never a build
+# output: NO legs on any platform (the publish_only class's sibling —
+# a metadata-only diff short-circuits with an empty slice).
+meta_only:
+  - VERSION
+  - release_tooling.yml
 
 # Never build inputs.
 ignore:

@@ -250,6 +250,11 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     paths = paths.reject { |p| ignored?(p, graph.fetch("publish_only", [])) }
     return empty_legs("publish-only change") if paths.empty?
 
+    # Metadata-only inputs (VERSION, the release-tooling pin): release
+    # names / tooling pins move, no build output can — NO legs anywhere.
+    paths = paths.reject { |p| ignored?(p, graph.fetch("meta_only", [])) }
+    return empty_legs("metadata-only change") if paths.empty?
+
     routed_legs(event, before, after, paths)
   end
 

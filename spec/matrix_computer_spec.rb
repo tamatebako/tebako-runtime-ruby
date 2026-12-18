@@ -165,6 +165,27 @@ RSpec.describe MatrixComputer do
     expect(legs(out)).to eq("false")
   end
 
+  # Metadata-only class: VERSION moves artifact names, release_tooling.yml
+  # moves the release-tooling gem pin — neither changes a build output, so
+  # neither may spend a compile leg on any platform.
+  it "computes nothing for a metadata-only diff (VERSION, release_tooling.yml) on every platform" do
+    %w[windows linux-gnu linux-musl macos].each do |platform|
+      %w[VERSION release_tooling.yml].each do |path|
+        out = run_computer(platform, event: "push", files: [path],
+                                      payload: { "before" => "a", "after" => "b" })
+        expect(legs(out)).to eq("false"), "#{platform} must not run on metadata-only #{path}"
+      end
+    end
+  end
+
+  it "still builds when a metadata-only path rides with a build input" do
+    out = run_computer("linux-gnu", event: "push",
+                                    files: ["VERSION", "build/cmake/flags.cmake"],
+                                    payload: { "before" => "a", "after" => "b" })
+    expect(legs(out)).to eq("true")
+    expect(rubies(out)).to eq(%w[3.3.12 4.0.6])
+  end
+
   it "computes nothing for a mixed docs + publish-only diff" do
     out = run_computer("macos", event: "push",
                                 files: ["docs/release-runbook.md", "scripts/release_adapter.rb"],

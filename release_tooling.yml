@@ -1,0 +1,16 @@
+# The release-tooling pin — the tamatebako/tebako-release gem tag every
+# factory's Gemfile consumes (ecosystem invariant 10: one owner).
+#
+# Kept OUT of contract.yml and listed under the build graph's publish_only:
+# bumping it changes release machinery only, never a build input — a gem
+# bump must not spend a validation matrix.
+#
+# History (from contract.yml):
+# v0.5.4: the pqc arm — tebako spec 09 §5b's dual-signature transition;
+#   TEBAKO_PQC_RELEASE_SIGNING_KEY signs <asset>.pqc.asc beside every .asc.
+# v0.5.6: the signing tool comes from the newest tebako release that CARRIES
+#   it — never a half-published one.
+# v0.5.7: the publish lane carries the exe + env-image SBOMs (runtime-manifest
+#   MINOR 3 sbom block) — the legs stage the documents into runtime-packages/.
+# v0.5.8: signer dedupes pagination-shifted listing targets (tebako-release#32).
+release_tooling: "v0.5.8"
