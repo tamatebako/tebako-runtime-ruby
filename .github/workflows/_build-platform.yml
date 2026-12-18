@@ -321,6 +321,18 @@ jobs:
           ruby-version: 3.3
           bundler-cache: true
 
+      # The unit-spec gate: the builder model, matrix planner, workflow
+      # contracts and release-adapter invariants run on the linux-gnu
+      # compute (one leg per event, never platform x 4). Without it a
+      # stale spec merged green (trr#462's cache-key change left
+      # build_workflow_spec red on main). The linux-gnu caller's
+      # all-legs-green is a required check, so a failing spec blocks the
+      # merge. The tagged integration arms (boot_smoke, published_pair)
+      # need built/published bytes and run in the build/acceptance jobs.
+      - name: Run the unit specs
+        if: ${{ inputs.platform == 'linux-gnu' }}
+        run: bundle exec rspec --tag '~boot_smoke' --tag '~published_pair'
+
       - name: Get Tebako version
         id: get-version
         run: |

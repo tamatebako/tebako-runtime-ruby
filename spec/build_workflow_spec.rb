@@ -2,6 +2,9 @@
 
 require "spec_helper"
 require "yaml"
+require "open3"
+require "json"
+require "fileutils"
 
 # The .build cache-key composition is a contract between the compute job
 # (which emits per-version src_sha256 into the ruby matrix) and the build
@@ -19,11 +22,16 @@ RSpec.describe "build-platform reusable workflow" do
   it "keys the .build cache on the version's own source tarball sha256" do
     cache_step = workflow.fetch("jobs").fetch("build").fetch("steps")
                          .find { |step| step["name"] == "Cache build prefix" }
+    # Never keyed on the artifact version: VERSION moves names, not the
+    # built tree, and keying on it cold-missed every leg on every
+    # release-version bump (trr#462).
     expect(cache_step.dig("with", "key")).to eq(
       "tebako-runtime-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}-" \
-      "${{ needs.compute.outputs.tebako-version }}-${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}" \
+      "${{ matrix.ruby.src_sha256 }}-v${{ env.CACHE_VER }}" \
       "${{ steps.prefix-drive.outputs.suffix }}"
     )
+    expect(cache_step.dig("with", "restore-keys").to_s)
+      .to include("needs.compute.outputs.tebako-version")
   end
 
   # tebako-runtime-ruby#405: the restored .build prefix bakes absolute
@@ -786,12 +794,74 @@ RSpec.describe "publish coordinator workflow" do
     expect(run).to include("already exists", "autoMergeRequest")
   end
 
-  it "derives the publish topology in the plan job and threads one shard to every platform caller" do
-    plan = workflow.fetch("jobs").fetch("plan")
-    plan_run = plan.fetch("steps").map { |step| step["run"].to_s }.join("\n")
-    # A catalog publish (no release_tag override) derives its per-line
-    # shard tags from the catalog vocabulary itself — no operator input.
-    expect(plan_run).to include("matrix.json", "group_by", "release_tag")
+  # The plan job's own script, executed against the repo's real matrix
+  # vocabulary: a release object caps at 1000 assets and the
+  # dual-signature era (.asc + .pqc.asc) triples every served name, so a
+  # multi-line publish MUST shard per (line x platform) — v0.17.25 hit
+  # exactly 1000 assets mid-fleet and its windows/macos sign legs failed
+  # closed on file_count. Locked behaviourally so the shard derivation
+  # can never regress into a single 1263-asset object.
+  describe "publish topology plan" do
+    let(:plan_run) do
+      workflow.fetch("jobs").fetch("plan").fetch("steps")
+              .find { |step| step["id"] == "plan" }.fetch("run")
+    end
+
+    def run_plan(ruby_filter:, release_tag: "")
+      Dir.mktmpdir do |dir|
+        FileUtils.mkdir_p(File.join(dir, ".github"))
+        FileUtils.cp(File.join(REPO_ROOT, ".github", "matrix.json"), File.join(dir, ".github", "matrix.json"))
+        FileUtils.cp(File.join(REPO_ROOT, "VERSION"), File.join(dir, "VERSION"))
+        out = File.join(dir, "gh-output")
+        File.write(out, "")
+        env = { "RUBY_FILTER" => ruby_filter, "RELEASE_TAG" => release_tag, "GITHUB_OUTPUT" => out }
+        _stdout, stderr, status = Open3.capture3(env, "bash", "-c", plan_run, chdir: dir)
+        expect(status.success?).to be(true), "plan script failed: #{stderr}"
+        File.readlines(out, chomp: true).filter_map do |line|
+          key, value = line.split("=", 2)
+          [key, JSON.parse(value)] if value&.start_with?("[")
+        end.to_h
+      end
+    end
+
+    it "shards a multi-line selection (full) per line x platform under the 1000-asset cap" do
+      version = File.read(File.join(REPO_ROOT, "VERSION")).strip
+      full = JSON.parse(File.read(File.join(REPO_ROOT, ".github", "matrix.json")))
+                 .fetch("ruby").fetch("full")
+      lines = full.map { |v| v.split(".").first(2).join(".") }.uniq
+      out = run_plan(ruby_filter: "full")
+      shards = out.fetch("shards")
+      expect(shards.size).to eq(lines.size * 4)
+      tags = shards.map { |s| s["release_tag"] }
+      expect(tags).to include("v#{version}-ruby#{lines.last}-linux-gnu")
+      expect(shards.map { |s| s["platform"] }.uniq).to match_array(%w[windows linux-gnu linux-musl macos])
+      %w[windows linux-gnu linux-musl macos].each do |platform|
+        key = "shards_#{platform.tr("-", "_")}"
+        expect(out.fetch(key).map { |s| s["platform"] }.uniq).to eq([platform])
+        expect(out.fetch(key).size).to eq(lines.size)
+      end
+    end
+
+    it "keeps a single-line selection on one v<VERSION> shard, and honors an explicit release_tag override" do
+      version = File.read(File.join(REPO_ROOT, "VERSION")).strip
+      single = run_plan(ruby_filter: "4.0.10")
+      expect(single.fetch("shards")).to eq([{ "ruby_filter" => "4.0.10", "release_tag" => "" }])
+      expect(single.fetch("shards_windows")).to eq(single.fetch("shards"))
+
+      override = run_plan(ruby_filter: "full", release_tag: "v#{version}-custom")
+      expect(override.fetch("shards")).to eq([{ "ruby_filter" => "full", "release_tag" => "v#{version}-custom" }])
+    end
+
+    it "still shards the catalog vocabulary per line x platform" do
+      catalog = JSON.parse(File.read(File.join(REPO_ROOT, ".github", "matrix.json")))
+                    .fetch("ruby").fetch("catalog")
+      lines = catalog.map { |v| v.split(".").first(2).join(".") }.uniq
+      shards = run_plan(ruby_filter: "catalog").fetch("shards")
+      expect(shards.size).to eq(lines.size * 4)
+    end
+  end
+
+  it "threads one planned shard to every platform caller" do
     %w[windows linux-gnu linux-musl macos].each do |platform|
       job = workflow.fetch("jobs").fetch(platform)
       expect(job.dig("strategy", "matrix", "shard").to_s).to include("needs.plan.outputs.shards")
