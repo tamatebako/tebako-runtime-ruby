@@ -269,7 +269,7 @@ jobs:
         with:
           name: spec22-src-roll-${{ inputs.platform }}
           path: .build/spec22-roll/dist
-          retention-days: 1
+          retention-days: 7
 
   compute:
     name: Compute ${{ inputs.platform }} matrix
@@ -855,7 +855,7 @@ jobs:
         with:
           name: link-unit-${{ matrix.env.os }}-${{ matrix.env.arch }}
           path: .build/link-unit
-          retention-days: 1
+          retention-days: 7
 
   build:
     name: Build runtime package for ${{ matrix.env.os }} / ${{ matrix.env.arch }} / Ruby ${{ matrix.ruby.version }}
@@ -2133,7 +2133,7 @@ jobs:
           path: |
             runtime-packages
             !runtime-packages/*-ucrt-ruby*.dll
-          retention-days: 1
+          retention-days: 7
 
       # The msys devkit (spec 22 C3 — the windows dogfood leg): the two
       # pieces a probe-gem install needs to compile a native extension
@@ -2166,7 +2166,7 @@ jobs:
           name: devkit-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ matrix.ruby.version }}
           if-no-files-found: error
           path: devkit/
-          retention-days: 1
+          retention-days: 7
 
   # Spec 13 §2a (the de-rendezvous) as its OWN job (#190): the leg that
   # built a package publishes it — the <stem>.tar.gz bundle + .sha256
@@ -2319,6 +2319,9 @@ jobs:
           TEBAKO_VERSION: ${{ needs.compute.outputs.tebako-version }}
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
           TEBAKO_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}
+          # spec 09 §5b's dual-signature arm: candidate 2 (composite
+          # ML-DSA). The gem arms it only when this is set; unset = classical.
+          TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
           SIGN_ONLY_STEMS: tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |

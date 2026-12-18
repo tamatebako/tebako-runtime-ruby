@@ -66,7 +66,12 @@ if echo "$probe_out" | grep -q "unknown command"; then
   exit 65
 fi
 
-"$dl/$asset" sbom "$image" --out "${image}.cdx.json"
+# Reproducible timestamp: the run's commit epoch (the build legs' same
+# SOURCE_DATE_EPOCH). A regenerated env-image SBOM must be byte-identical
+# across legs/attempts — otherwise the uploader sees drift on a write-once
+# name and tries to delete+reupload it (the GitHub 422 propagation wedge).
+sde="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || echo 0)}"
+SOURCE_DATE_EPOCH="$sde" "$dl/$asset" sbom "$image" --out "${image}.cdx.json"
 if [ ! -s "${image}.cdx.json" ]; then
   echo "::error::the pinned CLI left no ${image}.cdx.json — refusing to publish the leg under-described"
   exit 65
