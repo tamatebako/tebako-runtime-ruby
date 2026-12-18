@@ -82,17 +82,20 @@
 # assertion now carries it alone. The arm64 leg still gates the
 # installed pair's boot on the current OS, so it rides macos-15.
 #
-# Spec 36 §6's topology: a CATALOG publish (ruby_filter=catalog, no
+# Spec 36 §6's topology: a MULTI-LINE publish (any selection spanning
+# two or more ruby lines — catalog, full, tidy, or a comma list; no
 # release_tag override) derives its per-(line x platform) shard tags
-# itself — v<VERSION>-ruby<line>-<platform> per ruby line in
-# .github/matrix.json's catalog vocabulary x platform, no operator
-# input (a release object caps at 1000 assets; a long line's full
-# platform fan-out exceeds it, proven by the 0.16.32 catalog's wedged
-# 4.0 line). The plan job emits the combined shard list plus one
-# per-platform list per caller; the platform callers matrix over their
-# own list; the release job renders the registry from every shard tag and
-# lands ONE accumulated bot PR per run. The release_tag input remains as
-# the override.
+# itself — v<VERSION>-ruby<line>-<platform> per ruby line x platform, no
+# operator input. A release object caps at 1000 assets and the
+# dual-signature era triples every served name (.asc + .pqc.asc): the
+# 5-line full publish crossed the cap (v0.17.25 hit exactly 1000 assets
+# mid-fleet and the windows/macos sign legs failed closed on file_count),
+# and a long line's catalog fan-out exceeds it (0.16.32's wedged 4.0
+# line). A single-line selection or an explicit release_tag override is
+# ONE shard carrying the inputs verbatim. The plan job emits the combined
+# shard list plus one per-platform list per caller; the platform callers
+# matrix over their own list; the release job renders the registry from
+# every shard tag and lands ONE accumulated bot PR per run.
 name: publish
 
 on:
@@ -131,7 +134,7 @@ on:
         type: string
         default: ''
       release_tag:
-        description: 'Host the release under this tag instead of v<VERSION> — a release object caps at 1000 assets, so a catalog publish shards per ruby line x platform (v0.17.1-ruby4.0-macos, …). Artifact names stay version-branded; only the tag moves. Empty = v<VERSION>.'
+        description: 'Host the release under this tag instead of v<VERSION> — a release object caps at 1000 assets, so any multi-line publish shards per ruby line x platform (v0.17.1-ruby4.0-macos, …). Artifact names stay version-branded; only the tag moves. Empty = auto (shard when multi-line, else v<VERSION>).'
         type: string
         default: ''
       abi_bump:
@@ -142,12 +145,18 @@ on:
     types: ['tebako release']
 
 jobs:
-  # Spec 36 §6's topology derivation: a catalog publish (ruby_filter=
-  # catalog, no release_tag override) shards itself across per-line
-  # release tags — v<VERSION>-ruby<line> per ruby line in the catalog
-  # vocabulary, no operator input. Every other run is ONE shard carrying
-  # the inputs verbatim, so the platform callers and the release job
-  # consume the same plan either way.
+  # Spec 36 §6's topology derivation: any MULTI-LINE publish (two or more
+  # ruby lines selected — catalog, full, tidy, or a comma list; no
+  # release_tag override) shards itself across per-(line x platform)
+  # release tags — v<VERSION>-ruby<line>-<platform> — no operator input.
+  # A release object caps at 1000 assets, and the dual-signature era
+  # triples every served name (.asc + .pqc.asc): the 5-line full publish
+  # crossed the cap mid-fleet (v0.17.25 hit exactly 1000 assets and the
+  # windows/macos sign legs failed closed on file_count) just as the
+  # 0.16.32 catalog wedged its 4.0 line. A single-line selection or an
+  # explicit release_tag override is ONE shard carrying the inputs
+  # verbatim, so the platform callers and the release job consume the
+  # same plan either way.
   plan:
     name: Plan the publish topology
     runs-on: ubuntu-latest
@@ -166,42 +175,55 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [ "${RUBY_FILTER:-}" = "catalog" ] && [ -z "${RELEASE_TAG:-}" ]; then
-            ruby -rjson -e '
-              catalog = JSON.parse(File.read(".github/matrix.json")).fetch("ruby").fetch("catalog")
-              version = File.read("VERSION").strip
-              # A release object caps at 1000 assets; one ruby line can
-              # exceed it (the 8-version 4.0 line wants ~1300 across ~20
-              # per-package files x 8 triplets — the 0.16.32 catalog
-              # wedged exactly there). Shard per (line x platform): every
-              # shard keeps ~650 assets of headroom and no line can wedge
-              # a sibling platform''s publish legs.
-              platforms = %w[windows linux-gnu linux-musl macos]
-              combined = []
-              per_platform = platforms.to_h { |p| [p, []] }
-              catalog.group_by { |v| v.split(".").first(2).join(".") }.each do |line, rubies|
-                platforms.each do |platform|
-                  shard = { "ruby_filter" => rubies.join(","),
-                            "release_tag" => "v#{version}-ruby#{line}-#{platform}",
-                            "platform" => platform }
-                  combined << shard
-                  per_platform[platform] << shard
+          ruby -rjson -e '
+            matrix = JSON.parse(File.read(".github/matrix.json")).fetch("ruby")
+            filter = ENV.fetch("RUBY_FILTER", "").strip
+            override = ENV.fetch("RELEASE_TAG", "").strip
+            version = File.read("VERSION").strip
+            platforms = %w[windows linux-gnu linux-musl macos]
+
+            rubies = if %w[full tidy catalog].include?(filter)
+                       matrix.fetch(filter)
+                     elsif !filter.empty?
+                       filter.split(",").map(&:strip).reject(&:empty?)
+                     else
+                       matrix.fetch("full")
+                     end
+            lines = rubies.group_by { |v| v.split(".").first(2).join(".") }
+
+            shards =
+              if !override.empty?
+                [{ "ruby_filter" => filter, "release_tag" => override }]
+              elsif lines.size < 2
+                [{ "ruby_filter" => filter, "release_tag" => "" }]
+              else
+                lines.flat_map do |line, line_rubies|
+                  platforms.map do |platform|
+                    { "ruby_filter" => line_rubies.join(","),
+                      "release_tag" => "v#{version}-ruby#{line}-#{platform}",
+                      "platform" => platform }
+                  end
                 end
               end
-              puts "catalog publish derives #{combined.size} line-by-platform shards: #{combined.map { |s| s["release_tag"] }.join(", ")}"
-              File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |f|
-                f.puts "shards=#{JSON.generate(combined)}"
-                per_platform.each do |platform, shards|
-                  f.puts "shards_#{platform.tr("-", "_")}=#{JSON.generate(shards)}"
-                end
+
+            if shards.first.key?("platform")
+              puts "multi-line publish derives #{shards.size} line-by-platform shards: #{shards.map { |s| s["release_tag"] }.join(", ")}"
+            else
+              puts "single-shard publish: ruby_filter=#{filter.inspect} release_tag=#{override.inspect}"
+            end
+
+            File.open(ENV.fetch("GITHUB_OUTPUT"), "a") do |f|
+              f.puts "shards=#{JSON.generate(shards)}"
+              platforms.each do |platform|
+                list = if shards.first.key?("platform")
+                         shards.select { |s| s["platform"] == platform }
+                       else
+                         shards
+                       end
+                f.puts "shards_#{platform.tr("-", "_")}=#{JSON.generate(list)}"
               end
-            '
-          else
-            single="[{\"ruby_filter\":\"${RUBY_FILTER:-}\",\"release_tag\":\"${RELEASE_TAG:-}\"}]"
-            for out in shards shards_windows shards_linux_gnu shards_linux_musl shards_macos; do
-              echo "$out=$single" >> "$GITHUB_OUTPUT"
-            done
-          fi
+            end
+          '
 
   # #189: a force_rebuild republication never deletes individual assets —
   # a deleted name 422-blocks re-uploads for hours server-side, and the
