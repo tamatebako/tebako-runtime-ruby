@@ -101,8 +101,12 @@ The verdict rows:
 | source roll sha256, toolchain, abi | informational | the rebuilt contract card vs the shard — a red identity row's cause-of-death evidence (a moved roll = the chain drifted; a moved toolchain = the suspect list) |
 
 A hard failure names the artifact, both hashes, and quotes the shard's
-`built_from.toolchain` verbatim, then exits red. `gh run download` of the
-run's `reproduce-verdict-*` artifact gives the machine-readable form.
+`built_from.toolchain` verbatim, then exits red **and uploads the rebuilt
+artifact itself** (mismatch only — the hashes alone never close the read;
+the byte-level diff of the rebuilt pair is the remaining evidence, so the
+audit must not need a local rebuild). `gh run download` of the run's
+`reproduce-verdict-*` artifact gives the machine-readable form, of
+`reproduce-rebuilt-*` the rebuilt bytes.
 
 ## The weekly drift watch
 
@@ -123,12 +127,126 @@ A red weekly run means the CURRENT chain drifted from what the release
 was built against — read the verdict's informational rows first (roll
 sha, toolchain diff), then the failing job.
 
+## The twin-run proofs (E3/E4/E5)
+
+`reproduce.yml` diffs one rebuilt leg against its PUBLISHED bytes;
+`.github/workflows/twin-run.yml` diffs TWO builds of the same commit
+against each other — the twin the E3/E4/E5 proofs (issues
+[383](https://github.com/tamatebako/tebako-runtime-ruby/issues/383) and
+[390](https://github.com/tamatebako/tebako-runtime-ruby/issues/390))
+call for:
+
+```
+gh workflow run twin-run.yml \
+  -f ruby_version=<e.g. 4.0.9> \
+  -f platform=<macos|windows|linux-gnu|linux-musl> -f arch=<arm64|x86_64>
+```
+
+One dispatch proves one leg, in five jobs:
+
+1. **resolve** — flows the leg's `host_id` from the dispatch ref's own
+   `Platform.host_id_for` (the grammar's single owner, the same flow
+   reproduce.yml rides).
+2. **arm-ref** — seats `repro/twin-<run-id>` at the SAME commit. The
+   pair is cold on both arms by construction: arm A rides the dispatch
+   ref, arm B the fresh ref, and the cache-scope law (a same-key cache
+   never crosses refs) pays arm B the cold build — neither arm inherits
+   the other's products. Both refs run the same pipeline definition
+   (their checkouts are the event ref, never an input — the
+   cache-poisoning class reproduce.yml's header names), the thin
+   trigger's publish defaults to false, and the workflow holds no
+   release grant. The cleanup job deletes the ref when the proof
+   settles.
+3. **build** (one matrix leg per arm) — dispatches the platform's thin
+   trigger on the arm's ref and watches it to completion; a red arm
+   fails the verdict by name with both run links.
+4. **verdict** — `ci/twin-verdict.sh` diffs the arms' leg artifacts:
+
+   | row | severity | meaning |
+   |---|---|---|
+   | twin exe identity | hard | both cards' `built_from.exe_sha256_presign` — the claim immune to signing state on either side (the file-hash diff reports informationally) |
+   | twin image identity | hard | the two rebuilt `.tfs` digests — the #390 drift class (extension bundles) surfaces here |
+   | source roll sha256 | hard | both cards' `built_from.sources[0].sha256` — a same-commit twin whose rolls differ measured the chain gate moving BETWEEN the arms, not nondeterminism; the row names that instead of indicting the build |
+   | toolchain identity, abi | informational | the suspect list on a red row; across pools the builder-identity fields differ BY DESIGN (the #383 E5 scope note) |
+
+   A hard mismatch fails the run naming the artifact + both hashes +
+   both toolchain blocks, and uploads BOTH arms' full artifacts so the
+   byte-level audit (which in-image file, which section) needs no local
+   rebuild. `verdict.json` rides every run. A deviation NEVER mutes a
+   row: on a leg whose per-leg table entry carries a named deviation,
+   the red row's note names the tracking issue — a red verdict opens a
+   named follow-up, never a quiet edit. (macos-arm64's image row left
+   the deviation table at the owner's option-A pin, #390: the shipped
+   build carries `-fno-vectorize` on the bigdecimal ext, so the row is a
+   plain hard gate again.)
+
+5. **cleanup** — deletes the cold arm's ref.
+
+The levels map to dispatches, never to code paths:
+
+| level | the proof per its issue | the dispatch |
+|---|---|---|
+| E3 | two builds of the same macOS leg on the same commit; diff the pre-signing exe hash + the image hash (identity gated only on brew/image-rustc drift — the pins the proof exercises) | `platform=macos` |
+| E4 | the same twin on windows; byte-identity holds while the recorded MSYS2 resolution stands (a moved pacman set shows in the toolchain row) | `platform=windows` |
+| E5 | the twin across time or pool: every dispatch lands each arm on a fresh runner instance by construction, and two dispatches separated in time are the cross-day pair; the toolchain row names any builder-identity move between them | any platform, dispatched twice across days |
+
+### The E5 TU-level probe (`codegen-probe`)
+
+The #390 drift has a named mechanism: Apple clang 16's loop vectorizer
+rolls equal-cost SIMD lane/register choices **per compiler invocation**
+on bigdecimal.c ([llvm/llvm-project#245566](https://github.com/llvm/llvm-project/issues/245566)
+— 49 distinct objects of 50 in-job recompiles on one runner;
+`-fno-vectorize` stabilizes, clang 15 and stock clang 22 are
+byte-stable). The owner's option-A call pins it: the shipped darwin-arm64
+build carries `-fno-vectorize` on the bigdecimal ext
+(`BuildPasses.apply_codegen_pins!` at prepare — scoped to the one ext on
+the one leg, at the cost of that ext building without the loop
+vectorizer there). A full twin-run answers "did the shipped bytes
+drift"; the probe job answers "does the compiler roll on this runner
+today, under the shipped flag set" in about fifteen minutes, and it
+watches the class boundary. It runs on a macos runner of the leg's arch
+with:
+
+- **the subject** — bigdecimal.c from the factory's own pinned roll
+  (sha256-verified against the source release's SHA256SUMS), configured
+  with the factory's triplet + `-mcpu` pin flowed from the builder
+  model, the tree pinned by the factory's own `apply_codegen_pins!`
+  entry point and the flags read back out of the pinned extconf.rb —
+  recompiled 30× with the leg's SHIPPED flags. A roll is RED by name:
+  the pin was dropped, or the TU rolls even pinned. No named deviation
+  remains.
+- **the controls** — nkf.c and racc's cparse.c (two of #390's seven
+  drifted bundles; their class was the ld mtime hash, pinned at
+  `-Wl,-S` — their COMPILE must be rock-stable), 10 recompiles each. A
+  roll is RED: the drift class widened past bigdecimal.c — a new defect,
+  not a deviation.
+- **the pulse** — bigdecimal.c WITHOUT the ext pin (the roll's raw
+  configure line), 10 recompiles, informational only: the pin's
+  retirement signal. A byte-stable pulse means the toolchain stopped
+  rolling and the pin can retire; a rolling pulse means the pin stays
+  load-bearing.
+
+The probe output (silicon, compiler, the exact compile lines, the
+per-pass digests) uploads as the `codegen-probe-*` artifact.
+
+### The verdict's own gate
+
+A leg that has never gone red proves nothing. `twin-run.yml`'s
+`gate-selftest` job (every PR touching the verification machinery)
+feeds `ci/twin-verdict.sh` synthetic pairs: an identical pair must exit
+green, and one deliberately drifted pair per class (image bytes, exe
+presign digest, source roll) must exit red NAMING the drifted artifact.
+`workflow_dispatch` with `selftest_mode=raw-red` runs the drifted pair
+without the inversion — the red-on-purpose evidence a PR cites.
+
 ## Per-leg status
 
 The claim per leg of the current release line, with the run that proves
 it. "Pending" legs carry the arc's full pins and are expected green; the
 table links the proving dispatch once one exists (the weekly watch keeps
-the witness leg's row current).
+the witness leg's row current; the E3/E4/E5 legs' mechanical surface is
+`twin-run.yml` above — their cells fill with its dispatches, never with
+hand-counted diffs).
 
 | leg | exe scope | status | proving dispatch |
 |---|---|---|---|
@@ -137,7 +255,7 @@ the witness leg's row current).
 | linux-musl × x86_64 | published bytes (unsigned) | pending | — |
 | linux-musl × arm64 | published bytes (unsigned) | pending | — |
 | macos × x86_64 | pre-signing digest (codesign rewrites the published exe) | pending — the arm64 E3 pair found the rss gemspec's writer-fingerprint leak (#384), a deploy-recipe class every macos leg shares; normalized to the shipped rubygems at deploy (#385). The arm64 E5 pair found the ld bundle-UUID drift class (#390: the new ld hashes the link-time N_OSO stabs' per-build .o mtimes into each bundle's `LC_UUID`, and the ad-hoc CDHash follows) — a link class every darwin leg shares; pinned `-Wl,-S` on the darwin bundle links, acceptance re-runs pending; brew floats recorded-not-pinned | — |
-| macos × arm64 | pre-signing digest (codesign rewrites the published exe) | pending — the E3 twin-run found the rss gemspec's writer-fingerprint leak (#384: `s.rubygems_version` 3.4.20 vs 4.0.2 across the pair); normalized to the shipped rubygems at deploy (#385). The E5 twin-run (#390) found the extension-bundle drift: 7 bundles differed, 6 in `LC_UUID`+CDHash only (the ld mtime-hash class above — the exe is immune via its `ld_classic` link), pinned `-Wl,-S` on the darwin bundle links and `-mcpu=apple-m1` against Apple clang's host-cpu default. bigdecimal's residual `.text` variance is a NAMED DEVIATION: Apple clang 16's loop vectorizer rolls equal-cost SIMD lane/register choices per invocation on bigdecimal.c (proven per-process — 49 distinct `.o` of 50 in-job recompiles on one runner; `-fno-vectorize` stabilizes, `-fno-slp-vectorize`/`-O2`/`-frandom-seed` do not; clang 15 is stable 20/20 on identical flags). Semantically equivalent bytes; the byte-identity claim for this leg excludes that one file's `.text` until the upstream fix or a per-TU `-fno-vectorize` patch lands; brew floats recorded-not-pinned | runs [45115623412](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115623412) + [45115627353](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115627353) (the E3 finding); runs [45343542975](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343542975) + [45343546625](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343546625) (the E5 finding) |
+| macos × arm64 | pre-signing digest (codesign rewrites the published exe) | pending — the E3 twin-run found the rss gemspec's writer-fingerprint leak (#384: `s.rubygems_version` 3.4.20 vs 4.0.2 across the pair); normalized to the shipped rubygems at deploy (#385). The E5 twin-run (#390) found the extension-bundle drift: 7 bundles differed, 6 in `LC_UUID`+CDHash only (the ld mtime-hash class above — the exe is immune via its `ld_classic` link), pinned `-Wl,-S` on the darwin bundle links and `-mcpu=apple-m1` against Apple clang's host-cpu default. bigdecimal's residual `.text` variance is RETIRED at the owner's option-A pin (#390): the shipped build carries `-fno-vectorize` on the bigdecimal ext (`BuildPasses.apply_codegen_pins!` at prepare, darwin-arm64 only — the cost is that one ext built without the loop vectorizer on this leg), so the image row is a plain hard gate again. The mechanism stays as provenance: Apple clang 16's loop vectorizer rolls equal-cost SIMD lane/register choices per invocation on bigdecimal.c (llvm/llvm-project#245566 — 49 distinct `.o` of 50 in-job recompiles on one runner; `-fno-vectorize` stabilizes, `-fno-slp-vectorize`/`-O2`/`-frandom-seed` do not; clang 15 is stable 20/20 on identical flags); brew floats recorded-not-pinned | runs [45115623412](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115623412) + [45115627353](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115627353) (the E3 finding); runs [45343542975](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343542975) + [45343546625](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45343546625) (the E5 finding) |
 | windows × ucrt64 | published bytes (unsigned today; the compare reads the presign record the day Authenticode arms) | **partial by construction** — MSYS2 recorded-not-pinned: identity claimed only while the pacman resolution stands (the PE timestamp is `SOURCE_DATE_EPOCH`-fixed). The E4 twin-run found the only other leak: the extension-compile `mkmf.log` debris (#384 — 7 shipped build logs embedding random ccXXXXXX.o temp names); swept at the deploy strip (#385), re-run pending | runs [45115688483](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115688483) + [45115693211](https://github.com/tamatebako/tebako-runtime-ruby/actions/runs/45115693211) (the finding) |
 | windows × ucrt-arm64 | published bytes (unsigned today; same presign handling) | partial by construction — as ucrt64 (the same E4 pair found the debris class; the sweep runs on every leg, re-run pending) | — |
 

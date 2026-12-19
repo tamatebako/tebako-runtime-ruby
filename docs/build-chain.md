@@ -243,17 +243,19 @@ The named gaps (recorded-not-pinned, by construction):
 - **Signing** rewrites the exe after `exe_sha256_presign` is recorded
   (macOS codesign, windows Authenticode) — timestamped by design. The
   reproducibility claim is scoped to the pre-signing bytes.
-- **bigdecimal's `.text` on darwin** (recorded-not-pinned, #390): Apple
-  clang 16's loop vectorizer rolls equal-cost SIMD lane/register choices
-  per compiler invocation on bigdecimal.c — 49 distinct objects of 50
-  in-job recompiles on ONE runner (the E5 probe twin, runs 45359686216 +
-  45359692782; `-fno-vectorize` stabilizes, `-fno-slp-vectorize`/`-O2`/
-  `-frandom-seed` do not; clang 15 is byte-stable 20/20 on the same
-  flags). The variants are semantically equivalent and the runtime is
-  unaffected, but the macos-arm64 bundle bytes carry the roll until the
-  upstream fix lands or a per-TU `-fno-vectorize` patch is taken (the
-  perf tradeoff is the owner's call — the flag sweeps are recorded in
-  #390). Every other object in the tree is byte-stable across runners.
+- **bigdecimal's `.text` on darwin** (PINNED, #390 — the owner's
+  option-A call): Apple clang 16's loop vectorizer rolls equal-cost SIMD
+  lane/register choices per compiler invocation on bigdecimal.c — 49
+  distinct objects of 50 in-job recompiles on ONE runner (the E5 probe
+  twin, runs 45359686216 + 45359692782; `-fno-vectorize` stabilizes,
+  `-fno-slp-vectorize`/`-O2`/`-frandom-seed` do not; clang 15 is
+  byte-stable 20/20 on the same flags). The shipped darwin-arm64 build
+  carries `-fno-vectorize` on the bigdecimal ext
+  (`BuildPasses.apply_codegen_pins!` at prepare — the one ext, the one
+  leg; the cost is that ext building without the loop vectorizer there),
+  so the shipped bytes are deterministic and the macos-arm64 image row
+  is a plain hard gate. Every other object in the tree is byte-stable
+  across runners.
 
 The proof protocol (run post-merge by the release driver, never a CI
 gate): **E1** re-dispatches the same commit on ONE ref — the warm-cache
@@ -263,6 +265,23 @@ so the second ref pays the cold build) — the cold arm. The diff reads
 the shards: `built_from.exe_sha256_presign` per leg, plus the `.tfs`
 sidecar shas. A mismatch names its leg; the toolchain identity is the
 first suspect list.
+
+**E3/E4/E5** (the remaining legs' proofs, tebako-runtime-ruby#383/#390)
+have a mechanical surface: `.github/workflows/twin-run.yml` — two builds
+of the same commit on a cold pair of refs (the dispatch ref + a
+`repro/twin-<run-id>` seat, so the cache-scope law pays both arms the
+honest build), diffed by `ci/twin-verdict.sh` at the cards' presign
+digests + the image digests, red naming the artifact on any hard row.
+E3 is the macos dispatch, E4 the windows one, E5 the same twin across
+days or pools (builder-identity fields then differ by design —
+informational). The #390 drift class additionally carries a TU-level
+probe (`ci/codegen-probe.sh`, the workflow's `codegen-probe` job):
+bigdecimal.c recompiled in-job under the leg's SHIPPED flag set (the
+factory's own `apply_codegen_pins!` pins the probe tree; the flags are
+read back out of the pinned extconf.rb), a roll under it RED by name —
+the smallest leg that exercises the per-invocation loop-vectorizer roll
+(llvm/llvm-project#245566). docs/reproducible.md owns the claim per leg
+and the status table the dispatches fill.
 
 The per-release verification surface is `.github/workflows/reproduce.yml`
 (docs/reproducible.md owns the claim per leg and the era table): for ONE

@@ -1,0 +1,404 @@
+# Copyright (c) 2025-2026 [Ribose Inc](https://www.ribose.com).
+# All rights reserved.
+# This file is a part of tamatebako
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in the
+#    documentation and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+# TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+# PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS
+# BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+
+# twin-run — the E3/E4/E5 reproducibility leg proofs
+# (tebako-runtime-ruby#383; docs/reproducible.md owns the claim per leg
+# and the per-leg status table). Where reproduce.yml diffs ONE rebuilt
+# leg against its PUBLISHED bytes, this workflow diffs TWO builds of the
+# same commit against each other — the twin the issues' proofs call for:
+#
+#   E3 (macos)   — dispatch with platform=macos: two builds of the same
+#                  macos leg on the same commit; the verdict diffs the
+#                  pre-signing exe digest + the image digest.
+#   E4 (windows) — platform=windows: the same twin; byte-identity holds
+#                  while the recorded MSYS2 resolution stands (the
+#                  toolchain row names a moved pacman set).
+#   E5           — the same twin as the cross-day / cross-pool proof:
+#                  every dispatch lands each arm on a fresh runner
+#                  instance by construction, and two dispatches separated
+#                  in time are the cross-day pair. The macos leg carries
+#                  tebako-runtime-ruby#390's drift class (extension-
+#                  bundle codegen); the codegen-probe job below measures
+#                  that class at TU level in ~15 minutes instead of two
+#                  full builds.
+#
+# The pair is COLD on both arms by construction: arm A rides the
+# dispatch ref, arm B a repro/twin-<run-id> ref created at the SAME
+# commit — the cache-scope law (a same-key cache never crosses refs)
+# pays arm B the cold build, so neither arm inherits the other's
+# products. Both refs run the SAME pipeline definition (identical tree),
+# their checkouts are the event ref (never an input — the CodeQL
+# actions/cache-poisoning/direct-cache class reproduce.yml's header
+# names), the thin trigger's publish input defaults to false, and this
+# workflow holds no release grant — a proof can never touch a release.
+#
+# The verdict (ci/twin-verdict.sh) fails RED naming the differing
+# artifact + both hashes + both toolchain blocks; on a hard mismatch the
+# workflow uploads BOTH arms' full artifacts so the byte-level audit
+# (which in-image file, which section) needs no local rebuild — the
+# #383 follow-up reproduce.yml also carries. The gate-selftest job feeds
+# the verdict a deliberately drifted pair on every change to the
+# verification machinery: a leg that has never gone red proves nothing.
+#
+# Spend note: a dispatch runs two full legs (one per arm) plus, for
+# macos, the minutes-long probe. Dispatch deliberately; the org's job
+# slots (5 macos) are shared with the release pipeline.
+
+name: twin-run
+
+on:
+  workflow_dispatch:
+    inputs:
+      ruby_version:
+        description: 'The leg ruby version (e.g. 4.0.9)'
+        required: true
+        type: string
+      platform:
+        description: 'The leg platform (macos=E3, windows=E4; any platform across days/pools=E5)'
+        type: choice
+        options:
+          - macos
+          - windows
+          - linux-gnu
+          - linux-musl
+        default: macos
+      arch:
+        description: 'The leg arch'
+        type: choice
+        options:
+          - arm64
+          - x86_64
+        default: arm64
+      selftest_mode:
+        description: 'gate-selftest mode: inverted (green gate) or raw-red (red-on-purpose evidence)'
+        type: choice
+        options:
+          - inverted
+          - raw-red
+        default: inverted
+  pull_request:
+    # The gate's own gate runs on every change to the verification
+    # machinery — and only then (the proof jobs stay dispatch-only).
+    paths:
+      - .github/workflows/twin-run.yml
+      - .github/workflows/reproduce.yml
+      - ci/twin-verdict.sh
+      - ci/twin-verdict-selftest.sh
+      - ci/reproduce-verdict.sh
+      - ci/codegen-probe.sh
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Flow the leg identity from the dispatch ref
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      host_id: ${{ steps.probe.outputs.host_id }}
+      source_sha: ${{ steps.probe.outputs.source_sha }}
+    steps:
+      - name: Checkout the dispatch ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Setup Ruby (the platform vocabulary is Ruby)
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        with:
+          ruby-version: '3.3'
+
+      - name: Flow the leg identity (the Platform module is the grammar's owner)
+        id: probe
+        run: |
+          set -euo pipefail
+          host_id=$(ruby -Ibuild/lib -e 'require "tebako_runtime_builder/platform"; print TebakoRuntimeBuilder::Platform.host_id_for(ARGV[0], ARGV[1])' \
+            "${{ inputs.platform }}" "${{ inputs.arch }}")
+          echo "host_id=$host_id" >> "$GITHUB_OUTPUT"
+          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "leg: $host_id on ${{ github.ref }} ($(git rev-parse --short HEAD))"
+
+  arm-ref:
+    name: Seat the cold arm's ref at the same commit
+    if: github.event_name == 'workflow_dispatch'
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh api git/refs (the repro ref's create; the cleanup job deletes)
+    outputs:
+      ref: ${{ steps.seat.outputs.ref }}
+    steps:
+      - name: Create the cold arm's ref at the dispatch commit
+        id: seat
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          ref="repro/twin-${{ github.run_id }}"
+          gh api "repos/${{ github.repository }}/git/refs" \
+            -f "ref=refs/heads/$ref" -f "sha=$SOURCE_SHA" --jq '.ref'
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "::notice::cold arm seats at refs/heads/$ref ($SOURCE_SHA) — the cache-scope law pays it the cold build"
+
+  build:
+    name: Build arm ${{ matrix.arm }} (${{ inputs.platform }} × ${{ inputs.arch }})
+    if: github.event_name == 'workflow_dispatch'
+    needs: [resolve, arm-ref]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    permissions:
+      actions: write # gh workflow run + gh run list/watch
+    strategy:
+      fail-fast: false
+      matrix:
+        arm: [a, b]
+    steps:
+      - name: Dispatch the platform trigger on the arm's ref
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ inputs.platform }}
+          RUBY_VERSION: ${{ inputs.ruby_version }}
+          ARCH: ${{ inputs.arch }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+          # arm A rides the dispatch ref; arm B the cold pair's repro ref
+          # (the SAME commit — the cache-scope law pays arm B cold).
+          ARM_REF: ${{ matrix.arm == 'a' && github.ref_name || needs.arm-ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          repo="${{ github.repository }}"
+          wf="build-${PLATFORM}.yml"
+          t0="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          # The thin trigger's publish input defaults to false — the arm
+          # builds + gates + uploads a run artifact, never the release.
+          gh workflow run "$wf" --repo "$repo" --ref "$ARM_REF" \
+            -f ruby_filter="$RUBY_VERSION" -f arch_filter="$ARCH"
+          echo "::notice::arm ${{ matrix.arm }}: dispatched $wf on $ARM_REF (ruby $RUBY_VERSION × $ARCH)"
+          run_id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            # Created after T0, on the twin's commit, on THIS arm's ref,
+            # by a dispatch: this arm's run (the arms share the commit —
+            # the ref disambiguates).
+            run_id="$(gh run list --repo "$repo" --workflow "$wf" --limit 20 \
+                      --json databaseId,headSha,headBranch,event,createdAt \
+                      --jq "map(select(.createdAt > \"$t0\" and .headSha == \"$SOURCE_SHA\" and .headBranch == \"$ARM_REF\" and .event == \"workflow_dispatch\")) | .[0].databaseId // empty")"
+            [ -n "$run_id" ] && break
+          done
+          [ -n "$run_id" ] || { echo "::error::arm ${{ matrix.arm }}: the dispatched $wf run never appeared on $ARM_REF"; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "::notice::arm ${{ matrix.arm }}: watching run $run_id — https://github.com/$repo/actions/runs/$run_id"
+
+      - name: Watch the arm's build run to completion
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          gh run watch "$RUN_ID" --repo "${{ github.repository }}" --exit-status --interval 60
+
+      # The run id handoff rides a one-file marker artifact per arm: a
+      # matrix job's declared outputs collapse per key (the last-
+      # finishing leg wins), so a leg writing BOTH keys would clobber the
+      # other arm's id with its own empty. Artifact names are unique per
+      # leg by construction.
+      - name: Record the arm's run id for the verdict
+        if: always()
+        run: printf '%s\n' "${{ steps.dispatch.outputs.run_id }}" > run-id.txt
+
+      - name: Upload the arm's run-id marker
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: twin-arm-${{ matrix.arm }}-run-id
+          path: run-id.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  verdict:
+    name: Diff the twin's bytes (ci/twin-verdict.sh)
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: [resolve, arm-ref, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # gh run download (both arms' artifacts)
+    steps:
+      # The verdict logic rides the DISPATCH ref, never an arm — the arms
+      # are the subjects under test, the verifier is ours.
+      - name: Checkout (the verdict script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Ruby (the rebuilt contract cards are YAML)
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        with:
+          ruby-version: '3.3'
+
+      - name: Resolve the arms' run ids (the per-arm markers)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh run download "${{ github.run_id }}" --repo "${{ github.repository }}" --name twin-arm-a-run-id --dir arm-a-id || true
+          gh run download "${{ github.run_id }}" --repo "${{ github.repository }}" --name twin-arm-b-run-id --dir arm-b-id || true
+          run_id_a="$(cat arm-a-id/run-id.txt 2>/dev/null || true)"
+          run_id_b="$(cat arm-b-id/run-id.txt 2>/dev/null || true)"
+          echo "run_id_a=$run_id_a" >> "$GITHUB_ENV"
+          echo "run_id_b=$run_id_b" >> "$GITHUB_ENV"
+          echo "arm A run: ${run_id_a:-unresolved}; arm B run: ${run_id_b:-unresolved}"
+
+      - name: Download both arms' leg artifacts
+        if: needs.build.result == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$run_id_a" ] && [ -n "$run_id_b" ] ||
+            { echo "::error::an arm's run id never resolved (A: '${run_id_a}', B: '${run_id_b}') — the dispatch discovery failed"; exit 1; }
+          artifact="runtime-packages-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}"
+          mkdir -p arm-a arm-b
+          gh run download "$run_id_a" --repo "${{ github.repository }}" --name "$artifact" --dir arm-a
+          gh run download "$run_id_b" --repo "${{ github.repository }}" --name "$artifact" --dir arm-b
+
+      - name: Render the twin verdict
+        env:
+          RUBY_VERSION: ${{ inputs.ruby_version }}
+          PLATFORM: ${{ inputs.platform }}
+          ARCH: ${{ inputs.arch }}
+          HOST_ID: ${{ needs.resolve.outputs.host_id }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          ARM_A_DIR: arm-a
+          ARM_B_DIR: arm-b
+          ARM_A_LABEL: "run $run_id_a (${{ github.ref_name }})"
+          ARM_B_LABEL: "run $run_id_b (${{ needs.arm-ref.outputs.ref }})"
+        run: |
+          set -euo pipefail
+          if [ "$BUILD_RESULT" != "success" ]; then
+            echo "::error::an arm's build went $BUILD_RESULT — no honest pair to diff (arm A: run ${run_id_a}, arm B: run ${run_id_b}); the failed leg's log is the first read"
+            exit 1
+          fi
+          bash ci/twin-verdict.sh
+
+      - name: Upload the verdict (JSON)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: twin-verdict-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}
+          path: verdict.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      # The #383 follow-up: on a hard mismatch BOTH arms' full artifacts
+      # upload — the byte-level audit (which in-image file, which
+      # section) must not need a local rebuild.
+      - name: Upload both arms' artifacts (mismatch only)
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: twin-arms-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}-${{ github.run_id }}
+          path: |
+            arm-a/
+            arm-b/
+          if-no-files-found: warn
+          retention-days: 30
+
+  codegen-probe:
+    name: E5 TU-level drift probe (${{ inputs.arch }})
+    if: github.event_name == 'workflow_dispatch' && inputs.platform == 'macos'
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 45
+    steps:
+      - name: Checkout (the probe + the flowed factory model)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Ruby (the probe's baseruby — mkmf + mkconfig + the Platform reads)
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        with:
+          ruby-version: '4.0'
+
+      - name: Run the codegen probe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUBY_VERSION: ${{ inputs.ruby_version }}
+          HOST_ID: ${{ inputs.platform }}-${{ inputs.arch }}
+        run: bash ci/codegen-probe.sh
+
+      - name: Upload the probe output
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: codegen-probe-${{ inputs.platform }}-${{ inputs.arch }}-${{ inputs.ruby_version }}
+          path: probe-output.txt
+          if-no-files-found: warn
+          retention-days: 30
+
+  cleanup:
+    name: Delete the cold arm's ref
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: [arm-ref, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Delete refs/heads/repro/twin-${{ github.run_id }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh api -X DELETE "repos/${{ github.repository }}/git/refs/heads/repro/twin-${{ github.run_id }}" \
+            && echo "repro ref deleted" \
+            || echo "::notice::the repro ref was already gone (never created, or deleted by hand)"
+
+  gate-selftest:
+    name: The verdict's own gate (drifted pair must trip red)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Ruby (the verdict reads YAML cards)
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        with:
+          ruby-version: '3.3'
+
+      # inverted (default): the job is green iff the verdict trips red on
+      # the drifted fixtures — the permanent gate. raw-red: the verdict's
+      # own red propagates — the red-on-purpose evidence run a PR cites.
+      - name: Run the verdict selftest (${{ inputs.selftest_mode || 'inverted' }})
+        run: |
+          set -euo pipefail
+          mode="${{ inputs.selftest_mode || 'inverted' }}"
+          if [ "$mode" = "raw-red" ]; then
+            exec bash ci/twin-verdict-selftest.sh --raw-red
+          else
+            exec bash ci/twin-verdict-selftest.sh --assert
+          fi
