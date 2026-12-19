@@ -739,10 +739,11 @@ RSpec.describe "publish coordinator workflow" do
   it "publishes the version-level aggregate index for sharded releases (tebako#1265)" do
     step = release_steps.find { |s| s["name"] == "Publish the version-level aggregate index (channel-4 prefless resolution)" }
     expect(step).not_to be_nil
-    expect(step["if"]).to include("!inputs.audit", "!inputs.registry_only", "inputs.publish")
+    expect(step["if"]).to include("!inputs.audit", "inputs.registry_only", "inputs.publish")
     run = step.fetch("run")
     expect(run).to include(
-      "shard_count", "-le 1",
+      "shard_count", "-le 1", "REGISTRY_VERSION_INPUT",
+      "gh api graphql", "rediscover the shard tags",
       "gh release download", "*.manifest.json",
       "jq -s 'sort_by(.filename)'",
       "SHA256SUMS.txt", "manifest.json",
