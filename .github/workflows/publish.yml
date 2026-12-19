@@ -557,24 +557,53 @@ jobs:
       # tag: the union of every shard card, its derived sums, and the
       # signature arm's siblings. The shards remain the byte store.
       - name: Publish the version-level aggregate index (channel-4 prefless resolution)
-        if: ${{ !inputs.audit && !inputs.registry_only && (github.event_name == 'repository_dispatch' || inputs.publish) }}
+        if: ${{ !inputs.audit && (inputs.registry_only || github.event_name == 'repository_dispatch' || inputs.publish) }}
         env:
           GH_TOKEN: ${{ steps.fleet.outputs.token }}
           SHARDS: ${{ needs.plan.outputs.shards }}
+          REGISTRY_VERSION_INPUT: ${{ inputs.registry_version }}
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
           TEBAKO_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}
           TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          version="$(cat VERSION)"
-          shard_count="$(echo "${SHARDS:-null}" | jq -r '. // [] | length')"
+          version="${REGISTRY_VERSION_INPUT:-}"
+          version="${version:-$(cat VERSION 2>/dev/null || true)}"
+          [ -n "$version" ] || { echo "::error::cannot name the aggregate index version — no registry_version input and no VERSION file"; exit 1; }
+          shards="${SHARDS:-}"
+          if [ -z "$shards" ] || [ "$shards" = "null" ] || [ "$shards" = "[]" ]; then
+            # registry_only skips the plan job: rediscover the shard tags
+            # from the release objects exactly as the render step does
+            # (GraphQL tagName-only listing; same emission order).
+            releases_json="$RUNNER_TEMP/aggregate-releases.json"
+            if ! gh api graphql --paginate --slurp \
+                 -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
+                 -f query='query($owner: String!, $repo: String!, $endCursor: String) {
+                   repository(owner: $owner, name: $repo) {
+                     releases(first: 100, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}) {
+                       nodes { tagName isDraft }
+                       pageInfo { hasNextPage endCursor }
+                     }
+                   }
+                 }' > "$releases_json"; then
+              echo "::error::could not list the releases to rediscover the shard tags for v${version} — a transient API failure; rerun the job"
+              exit 1
+            fi
+            shards="$(jq --arg v "v${version}" -c '
+              [ .[].data.repository.releases.nodes[] | select(.isDraft | not) | .tagName | select(. == $v or startswith($v + "-")) ] as $tags
+              | ["windows", "linux-gnu", "linux-musl", "macos"] as $platforms
+              | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos)$")?) // null) as $m
+                                | if $m then [($m.line | split(".") | map(tonumber)), ($platforms | index($m.platform))] else [[0], 9] end) } ]
+              | sort_by(.key) | map({release_tag: .tag})' "$releases_json")"
+          fi
+          shard_count="$(echo "${shards:-null}" | jq -r '. // [] | length')"
           if [ "$shard_count" -le 1 ]; then
             echo "single-shard publish — v$version already serves its index; nothing to aggregate"
             exit 0
           fi
           work="$RUNNER_TEMP/aggregate-index"
           rm -rf "$work"; mkdir -p "$work/cards"
-          echo "${SHARDS:-null}" | jq -r '. // [] | .[].release_tag' | while read -r shard_tag; do
+          echo "${shards:-null}" | jq -r '. // [] | .[].release_tag' | while read -r shard_tag; do
             [ -n "$shard_tag" ] || continue
             gh release download "$shard_tag" --repo "$GITHUB_REPOSITORY" \
               --pattern '*.manifest.json' --dir "$work/cards" --clobber
