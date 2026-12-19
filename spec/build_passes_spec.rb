@@ -120,8 +120,11 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
       stub = File.join(deps_lib_dir, "libtebako-fs.a")
       expect(File.file?(stub)).to be(true)
       symbols, = Open3.capture2e("nm", "-g", stub)
-      %w[_tebako_main _tebako_mount_point _tebako_is_running_miniruby _tebako_original_pwd].each do |symbol|
-        expect(symbols).to include(symbol)
+      # Mach-O prefixes C symbols with an underscore; ELF does not (this
+      # spec runs on the linux-gnu compute as well as macOS).
+      prefix = RUBY_PLATFORM.include?("darwin") ? "_" : ""
+      %w[tebako_main tebako_mount_point tebako_is_running_miniruby tebako_original_pwd].each do |symbol|
+        expect(symbols).to include("#{prefix}#{symbol}")
       end
     end
 
@@ -770,6 +773,11 @@ RSpec.describe TebakoRuntimeBuilder::BuildPasses do
     end
 
     it "substitutes the darwin MAINLIBS line" do
+      # Hermetic: the darwin library list resolves its brew libs through
+      # `brew --prefix`; stub the prefix so the spec runs on the linux-gnu
+      # compute too (no brew binary there).
+      allow_any_instance_of(TebakoRuntimeBuilder::Platform)
+        .to receive(:brew_prefix).and_return("/opt/homebrew/opt")
       File.write(config_status, "S[\"MAINLIBS\"]=\"-ldl -lobjc -lpthread \"\n")
       described_class.postconfigure("arm64-darwin23", ruby_src, deps_lib_dir, "3.3.7")
       expect(File.read(config_status)).to include("S[\"MAINLIBS\"]=\"-Wl,-ld_classic -ltebako-fs ")
