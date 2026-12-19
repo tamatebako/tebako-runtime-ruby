@@ -274,6 +274,23 @@ jobs:
             fi
             echo "release object for $tag recreated (tag kept) — every leg's publish is a pure create"
           done
+          # A sharded run also owns a tiny index-only release object under the
+          # version tag v<VERSION> (tebako#1265 / trr#468): delete it here too
+          # so no stale aggregate index points at shard names mid-flight — the
+          # coordinator's tail republishes it after every shard lands.
+          shard_count="$(echo "${SHARDS:-null}" | jq -r '. // [] | length')"
+          if [ "$shard_count" -gt 1 ]; then
+            root_tag="v$(cat VERSION)"
+            if gh release view "$root_tag" --json id >/dev/null 2>&1; then
+              gh release delete "$root_tag" --yes --cleanup-tag=false
+              sleep 5
+              gh release view "$root_tag" --json id >/dev/null 2>&1 && {
+                echo "::error::aggregate-index release object for $root_tag survived the delete"
+                exit 1
+              }
+              echo "aggregate-index release object for $root_tag deleted (tag kept)"
+            fi
+          fi
 
   windows:
     # repository_dispatch always fans to every platform (a source tarball
@@ -529,6 +546,61 @@ jobs:
             echo "::error::these platforms were selected but did not build green — their packages did not land:$failed"
             exit 1
           fi
+
+      # The version-level aggregate index (tebako#1265 / trr#468): a
+      # multi-line publish shards the payload bytes across
+      # v<ver>-ruby<line>-<platform> (the dual-signature asset set crosses
+      # the 1000-asset release cap), so the monolithic v<ver> release has
+      # no manifest.json — and the product-default channel (channel 4)
+      # needs one to enumerate released versions for a prefless install.
+      # Publish a tiny index-only release object under the kept version
+      # tag: the union of every shard card, its derived sums, and the
+      # signature arm's siblings. The shards remain the byte store.
+      - name: Publish the version-level aggregate index (channel-4 prefless resolution)
+        if: ${{ !inputs.audit && !inputs.registry_only && (github.event_name == 'repository_dispatch' || inputs.publish) }}
+        env:
+          GH_TOKEN: ${{ steps.fleet.outputs.token }}
+          SHARDS: ${{ needs.plan.outputs.shards }}
+          TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
+          TEBAKO_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}
+          TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          shard_count="$(echo "${SHARDS:-null}" | jq -r '. // [] | length')"
+          if [ "$shard_count" -le 1 ]; then
+            echo "single-shard publish — v$version already serves its index; nothing to aggregate"
+            exit 0
+          fi
+          work="$RUNNER_TEMP/aggregate-index"
+          rm -rf "$work"; mkdir -p "$work/cards"
+          echo "${SHARDS:-null}" | jq -r '. // [] | .[].release_tag' | while read -r shard_tag; do
+            [ -n "$shard_tag" ] || continue
+            gh release download "$shard_tag" --repo "$GITHUB_REPOSITORY" \
+              --pattern '*.manifest.json' --dir "$work/cards" --clobber
+          done
+          n="$(find "$work/cards" -name '*.manifest.json' | wc -l | tr -d ' ')"
+          [ "$n" -gt 0 ] || { echo "::error::no package shard cards downloaded across the shard tags — refusing to publish an empty aggregate index"; exit 1; }
+          jq -s 'sort_by(.filename)' "$work"/cards/*.manifest.json > "$work/manifest.json"
+          jq -r '.[] | "\(.sha256)  \(.filename)\n\(.image.sha256)  \(.image.filename)"' "$work/manifest.json" > "$work/SHA256SUMS.txt"
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1; then
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 || break
+              sleep 3
+            done
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 && {
+              echo "::error::aggregate-index release object for $tag survived the delete"
+              exit 1
+            }
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
+            --title "Tebako Ruby runtime packages $tag aggregate index" \
+            --notes "Aggregate release index for $tag (tebako#1265). The package bytes, signatures and SBOMs live in the $tag-ruby<line>-<platform> shard releases (spec 36 §6); this object carries only manifest.json + SHA256SUMS.txt (signed) so a prefless default-channel resolution can enumerate versions." \
+            "$work/manifest.json" "$work/SHA256SUMS.txt"
+          TEBAKO_VERSION="$version" bundle exec tebako-release sign
+          echo "published the version-level aggregate index at $tag ($n package entries)"
 
       # The registry mirror (spec 04 §2): rendered from each shard tag's
       # own per-package shards — the write-once per-leg metadata units,
