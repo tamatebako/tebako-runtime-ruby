@@ -730,6 +730,38 @@ RSpec.describe "publish coordinator workflow" do
     expect(publish.fetch("if")).to include("steps.render.outcome == 'success'")
   end
 
+  # tebako#1265 / trr#468: a sharded publish has no manifest.json under
+  # the monolithic v<ver> tag; the coordinator's tail publishes a tiny
+  # index-only aggregate release object there (the union of every shard
+  # card + derived sums, signed) so the product-default channel can
+  # enumerate versions for a prefless install. The shards stay the byte
+  # store. Locked structurally + the force_rebuild cleanup of the object.
+  it "publishes the version-level aggregate index for sharded releases (tebako#1265)" do
+    step = release_steps.find { |s| s["name"] == "Publish the version-level aggregate index (channel-4 prefless resolution)" }
+    expect(step).not_to be_nil
+    expect(step["if"]).to include("!inputs.audit", "!inputs.registry_only", "inputs.publish")
+    run = step.fetch("run")
+    expect(run).to include(
+      "shard_count", "-le 1",
+      "gh release download", "*.manifest.json",
+      "jq -s 'sort_by(.filename)'",
+      "SHA256SUMS.txt", "manifest.json",
+      "gh release delete", "--cleanup-tag=false",
+      "gh release create", "bundle exec tebako-release sign"
+    )
+    # The signing env rides the same org secrets/vars as the legs' signer.
+    expect(step.dig("env", "TEBAKO_RELEASE_SIGNING_ENABLED")).to eq("${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}")
+    expect(step.dig("env", "TEBAKO_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}")
+    expect(step.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}")
+    # A forced sharded republication deletes the stale index-only object
+    # alongside the shard objects (the tail republishes it fresh).
+    prepare = workflow.fetch("jobs").fetch("prepare-release").fetch("steps")
+                      .find { |s| s["name"] == "Delete the release object(s), keeping the tag(s)" }
+    expect(prepare.fetch("run")).to include(
+      "aggregate-index", '. // [] | length', "-gt 1", "gh release delete", "--cleanup-tag=false"
+    )
+  end
+
   # trr#241's remaining acceptance: the render is asserted against the
   # PRODUCT's reader before any bot PR opens — the grammar's owner is the
   # product's resolve model, so the pinned product CLI (contract.yml's

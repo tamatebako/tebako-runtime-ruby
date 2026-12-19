@@ -103,6 +103,14 @@ Republishing after a mid-fleet cap wedge (v0.17.25):
    are pure creates.
 3. The coordinator renders the registry from every shard tag; merge the bot
    PR.
+4. The coordinator's tail also publishes a tiny **index-only aggregate
+   release object** under the version tag `v<version>` (tebako#1265 / trr#468):
+   the union of every shard card as `manifest.json` + derived `SHA256SUMS.txt`,
+   signed (`.asc` + `.pqc.asc`). The shards remain the byte store; this object
+   exists so the product-default channel (channel 4 / prefless installs) can
+   enumerate released versions after a multi-line publish had to shard. A
+   `force_rebuild` deletes it at `prepare-release` and the tail republishes it
+   fresh (never a per-asset delete).
 
 ### Actions cache budget and retention
 
