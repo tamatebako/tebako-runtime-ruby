@@ -726,6 +726,12 @@ RSpec.describe "publish coordinator workflow" do
     # the REST releases endpoint embeds every asset row and 504s at
     # catalog scale (the v0.17.1 registry_only repairs).
     expect(run).to include("gh api graphql", "tagName", "isDraft", 'startswith($v + "-")')
+    # Both rediscovery copies (this render step AND the aggregate-index
+    # step) must exclude the bare v<ver> aggregate-index release when
+    # suffixed shard tags exist; the aggregate object carries no
+    # .manifest.json shards and fails the per-shard renderer on arrival.
+    expect(run.scan("select(startswith($v + \"-\"))")).not_to be_empty
+    expect(run).to include("$suffixed", "then $suffixed else")
     expect(run).not_to include("/releases?per_page=100")
     expect(publish.fetch("if")).to include("steps.render.outcome == 'success'")
   end
