@@ -1265,28 +1265,37 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
-          # brew fetches die on transient upstream stalls (gnu.org readline
-          # / libunistring downloads — tebako-runtime-ruby#454): bounded
-          # retry, same contract as the pacman step above. brew bundle is
-          # idempotent, so a re-attempt resumes the incomplete formulas; a
-          # real brew failure still exits 1 by name after the last attempt.
-          # Each attempt is bounded by a 900s watchdog: a stalled gnu.org
-          # resource hung the macos Intel leg past 60 min without a retry
-          # (tebako-runtime-ruby#454). The retry loop only helps if a dead
-          # attempt can be killed and re-attempted.
+          # Homebrew no longer ships bottles for macOS x86_64 (the Intel
+          # runners compile every formula from source; brew prints "no
+          # bottles for this configuration"). Those legs legitimately
+          # spend ~30–40 min in brew, so they get a long bound and must
+          # never be killed mid-compile: a killed brew leaves child
+          # compilers holding the Cellar locks and every retry then fails
+          # "already locked" (tebako-runtime-ruby#454). arm64 has bottles
+          # and can genuinely stall on an upstream download (gnu.org
+          # readline/libunistring), so it keeps a short bounded attempt +
+          # retry. Every timeout kills the whole process tree (brew bundle
+          # spawns brew installs that survive a kill of the parent).
+          kill_tree() {
+            local pid=$1 sig=$2 child
+            for child in $(pgrep -P "$pid" 2>/dev/null); do kill_tree "$child" "$sig"; done
+            kill -"$sig" "$pid" 2>/dev/null || true
+          }
+          if [ "$(uname -m)" = "arm64" ]; then timeout_s=600; attempts=4; else timeout_s=5400; attempts=2; fi
           attempt_brew() {
             brew bundle --no-upgrade -f &
             local bpid=$!
-            ( sleep 900; kill -TERM "$bpid" 2>/dev/null; sleep 10; kill -KILL "$bpid" 2>/dev/null ) &
+            ( sleep "$timeout_s"; kill_tree "$bpid" TERM; sleep 10; kill_tree "$bpid" KILL ) &
             local wpid=$!
             local rc=0
             wait "$bpid" || rc=$?
-            kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null || true
+            kill_tree "$wpid" TERM 2>/dev/null || true
+            wait "$wpid" 2>/dev/null || true
             return "$rc"
           }
-          for attempt in 1 2 3 4; do
+          for attempt in $(seq 1 "$attempts"); do
             attempt_brew && break
-            [ "$attempt" -lt 4 ] && sleep $((2 ** attempt)) || exit 1
+            [ "$attempt" -lt "$attempts" ] && sleep $((2 ** attempt)) || exit 1
           done
           echo "$(brew --prefix bison)/bin" >> $GITHUB_PATH
 
