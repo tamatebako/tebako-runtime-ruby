@@ -590,7 +590,14 @@ jobs:
               exit 1
             fi
             shards="$(jq --arg v "v${version}" -c '
-              [ .[].data.repository.releases.nodes[] | select(.isDraft | not) | .tagName | select(. == $v or startswith($v + "-")) ] as $tags
+              [ .[].data.repository.releases.nodes[] | select(.isDraft | not) | .tagName | select(. == $v or startswith($v + "-")) ] as $all
+              | ([ $all[] | select(startswith($v + "-")) ]) as $suffixed
+              # A multi-line sharded release ALSO carries the bare v<ver>
+              # aggregate-index release (channel-4, added by the aggregate
+              # step above). That object is index-only (no .manifest.json
+              # shards) and must never be fed to the per-shard renderer;
+              # when suffixed shard tags exist, they are the shard set.
+              | (if ($suffixed | length) > 0 then $suffixed else [ $all[] | select(. == $v) ] end) as $tags
               | ["windows", "linux-gnu", "linux-musl", "macos"] as $platforms
               | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos)$")?) // null) as $m
                                 | if $m then [($m.line | split(".") | map(tonumber)), ($platforms | index($m.platform))] else [[0], 9] end) } ]
