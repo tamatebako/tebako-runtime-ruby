@@ -112,6 +112,14 @@ on:
 permissions:
   contents: read
 
+# The arm-run discovery matches the dispatched build run on the dispatch
+# ref (main) by time, so two twin-run dispatches at once could pick each
+# other's arm A (the linux-musl pair raced on 2026-12-21, run 50822827728).
+# Serialize proof dispatches; PR selftests keep their own group.
+concurrency:
+  group: twin-run-${{ github.event_name }}
+  cancel-in-progress: false
+
 jobs:
   resolve:
     name: Flow the leg identity from the dispatch ref
