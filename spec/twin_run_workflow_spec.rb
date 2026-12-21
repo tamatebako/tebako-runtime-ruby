@@ -59,6 +59,15 @@ RSpec.describe "twin-run workflow" do
     expect(text).to include("ARM_B_LABEL: \"run ${{ env.run_id_b }}")
   end
 
+  # Two proof dispatches at once can cross-match the arm-run discovery on
+  # the dispatch ref (the linux-musl pair raced on 2026-12-21): proof
+  # dispatches serialize, PR selftests keep their own group.
+  it "serializes proof dispatches so concurrent twins cannot cross-match arms" do
+    concurrency = workflow.fetch("concurrency")
+    expect(concurrency.fetch("group")).to eq("twin-run-${{ github.event_name }}")
+    expect(concurrency.fetch("cancel-in-progress")).to be(false)
+  end
+
   it "runs the verdict's own gate on every change to the verification machinery" do
     paths = workflow.dig(true, "pull_request", "paths") # YAML 1.1: the `on:` key parses as boolean true
     expect(paths).to include(".github/workflows/twin-run.yml", "ci/twin-verdict.sh",
