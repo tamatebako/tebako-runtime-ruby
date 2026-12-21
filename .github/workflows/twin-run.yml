@@ -296,8 +296,8 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           ARM_A_DIR: arm-a
           ARM_B_DIR: arm-b
-          ARM_A_LABEL: "run $run_id_a (${{ github.ref_name }})"
-          ARM_B_LABEL: "run $run_id_b (${{ needs.arm-ref.outputs.ref }})"
+          ARM_A_LABEL: "run ${{ env.run_id_a }} (${{ github.ref_name }})"
+          ARM_B_LABEL: "run ${{ env.run_id_b }} (${{ needs.arm-ref.outputs.ref }})"
         run: |
           set -euo pipefail
           if [ "$BUILD_RESULT" != "success" ]; then

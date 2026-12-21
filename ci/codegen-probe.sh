@@ -70,13 +70,19 @@
 # dropped, or the rig broke.
 set -euo pipefail
 
+# The factory checkout root: the probe changes directory into its work tree
+# and the extracted ruby source below, so every reference to the factory's
+# own model (build/lib) must stay absolute — a relative -Ibuild/lib resolves
+# against the ruby source tree and dies with LoadError.
+factory_root="$(pwd)"
+
 for v in GH_TOKEN RUBY_VERSION HOST_ID; do
   [ -n "${!v:-}" ] || { echo "::error::ci/codegen-probe.sh: $v is unset"; exit 1; }
 done
 for tool in gh ruby clang make shasum; do
   command -v "$tool" >/dev/null 2>&1 || { echo "::error::ci/codegen-probe.sh: $tool not on PATH"; exit 1; }
 done
-[ -f build/lib/tebako_runtime_builder/platform.rb ] ||
+[ -f "$factory_root/build/lib/tebako_runtime_builder/platform.rb" ] ||
   { echo "::error::ci/codegen-probe.sh: run from the factory checkout root"; exit 1; }
 
 work="$PWD/.codegen-probe"
@@ -99,7 +105,7 @@ say "== codegen probe: ruby $RUBY_VERSION, host $HOST_ID"
 } >> "$out"
 
 platform_val() { # platform_val <ruby-expression-on-p-and-c>
-  ruby -Ibuild/lib -e '
+  ruby -I"$factory_root/build/lib" -e '
     require "tebako_runtime_builder"
     p = TebakoRuntimeBuilder::Platform.new("darwin")
     c = TebakoRuntimeBuilder::Contract.new
@@ -109,7 +115,7 @@ platform_val() { # platform_val <ruby-expression-on-p-and-c>
 host_id=$(platform_val "p.host_id")
 triplet=$(platform_val "p.configure_triplet(darwin_major: c.darwin_kernel_major)")
 cpu_pin=$(platform_val "p.configure_cpu_pin")
-roll=$(ruby -Ibuild/lib -e 'require "tebako_runtime_builder"; print TebakoRuntimeBuilder::SourceFetcher::DEFAULT_RELEASE')
+roll=$(ruby -I"$factory_root/build/lib" -e 'require "tebako_runtime_builder"; print TebakoRuntimeBuilder::SourceFetcher::DEFAULT_RELEASE')
 [ "$host_id" = "$HOST_ID" ] ||
   { echo "::error::the runner resolves to host_id $host_id, not $HOST_ID — the probe is on the wrong host"; exit 1; }
 say "== flowed factory values: roll=$roll triplet=$triplet cpu_pin='${cpu_pin}'"
@@ -237,7 +243,7 @@ shopt -u nullglob
 [ "${#bigd_dirs[@]}" -eq 1 ] || {
   echo "::error::expected exactly one bigdecimal ext dir in the roll, found ${#bigd_dirs[@]} — the roll's layout moved"; exit 1; }
 bigd_dir="${bigd_dirs[0]}"
-ruby -Ibuild/lib -e '
+ruby -I"$factory_root/build/lib" -e '
   require "tebako_runtime_builder"
   TebakoRuntimeBuilder::BuildPasses.apply_codegen_pins!(
     TebakoRuntimeBuilder::Platform.new("darwin"), ARGV[0])

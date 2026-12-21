@@ -37,6 +37,28 @@ RSpec.describe "twin-run workflow" do
     expect(probe_text).to include("the darwin-arm64 -fno-vectorize pin did not land")
   end
 
+  # The probe changes directory into its work tree and the extracted ruby
+  # source; the factory model (build/lib) must therefore be addressed
+  # absolutely. A relative -Ibuild/lib died with LoadError on the first
+  # real dispatch after the nullglob fix (run 50778166075).
+  it "resolves the factory model absolutely after the probe changes directory" do
+    expect(probe_text).to include('factory_root="$(pwd)"')
+    expect(probe_text).not_to match(/ruby\s+-Ibuild\/lib/)
+    expect(probe_text.scan(/ruby\s+-I/).length).to be >= 3
+    probe_text.scan(/ruby\s+-I(\S+)/).each do |match|
+      expect(match.first).to include("$factory_root")
+    end
+  end
+
+  # The verdict labels name the two arm runs; the run ids land via
+  # $GITHUB_ENV, so the env values must read them through the env context
+  # (a bare shell spelling is never expanded in an env value and left the
+  # verdict.json labels as literal "$run_id_a").
+  it "interpolates the arm run ids into the verdict labels" do
+    expect(text).to include("ARM_A_LABEL: \"run ${{ env.run_id_a }}")
+    expect(text).to include("ARM_B_LABEL: \"run ${{ env.run_id_b }}")
+  end
+
   it "runs the verdict's own gate on every change to the verification machinery" do
     paths = workflow.dig(true, "pull_request", "paths") # YAML 1.1: the `on:` key parses as boolean true
     expect(paths).to include(".github/workflows/twin-run.yml", "ci/twin-verdict.sh",
