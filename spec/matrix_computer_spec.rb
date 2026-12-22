@@ -310,7 +310,11 @@ RSpec.describe MatrixComputer do
   it "recognizes a prerelease version's source asset in the pin's SHA256SUMS diff" do
     differ.contents[["a", MatrixComputer::PIN_FILE]] = 'DEFAULT_RELEASE = "v0.2.13"'
     differ.contents[["b", MatrixComputer::PIN_FILE]] = 'DEFAULT_RELEASE = "v0.2.14"'
-    sums_by_pin["v0.2.14"] = default_sums.merge("tfs-ruby-4.1.0-preview2-src.tar.gz" => "preview410")
+    bump = default_sums.merge("tfs-ruby-4.1.0-preview2-src.tar.gz" => "preview410")
+    sums_by_pin["v0.2.14"] = bump
+    # The working tree (the `nil` release the planner reads SHAs from)
+    # sits at the new pin, as it does on the branch moving the pin.
+    sums_by_pin[nil] = bump
     out = run_computer("macos", event: "push", files: [MatrixComputer::PIN_FILE],
                                 payload: { "before" => "a", "after" => "b" })
     expect(rubies(out)).to eq(["4.1.0-preview2"])
