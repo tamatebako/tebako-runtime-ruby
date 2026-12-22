@@ -37,6 +37,10 @@ module TebakoRuntimeBuilder
 
     attr_reader :ruby_version
 
+    # The fallback ABI directory spelling (major.minor.0). The built
+    # tree's rbconfig ruby_version is authoritative during deploy: a
+    # development/preview line appends an ABI suffix (4.1.0-preview2
+    # installs lib/ruby/4.1.0+8), which the version name cannot spell.
     def api_version
       @api_version ||= "#{@ruby_version.split(".")[0..1].join(".")}.0"
     end
@@ -137,11 +141,15 @@ module TebakoRuntimeBuilder
       @ruby40 ||= version_at_least?(4, 0)
     end
 
+    # Stable x.y.z and prerelease x.y.z-suffix names (4.1.0-preview2,
+    # 4.1.0-rc1) are accepted; a prerelease suffix is never part of the
+    # numeric ABI line or patch level.
     def version_check_format
-      return if @ruby_version =~ /^\d+\.\d+\.\d+$/
+      return if @ruby_version =~ /\A\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?\z/
 
-      raise TebakoRuntimeBuilder::Error.new("Invalid Ruby version format '#{@ruby_version}'. Expected format: x.y.z",
-                                            109)
+      raise TebakoRuntimeBuilder::Error.new(
+        "Invalid Ruby version format '#{@ruby_version}'. Expected format: x.y.z or x.y.z-suffix", 109
+      )
     end
 
     # The abi line this build satisfies (spec 03 §2.2's abi_line — what
@@ -154,7 +162,7 @@ module TebakoRuntimeBuilder
     private
 
     def patch_version
-      @patch_version ||= @ruby_version.split(".")[2].to_i
+      @patch_version ||= @ruby_version.split(".")[2].split("-", 2).first.to_i
     end
 
     def version_at_least?(major, minor)

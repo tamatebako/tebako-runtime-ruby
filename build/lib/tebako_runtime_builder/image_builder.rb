@@ -94,7 +94,6 @@ module TebakoRuntimeBuilder
       @mount_root_override = mount_root_override
 
       @tbd = File.join(@data_src_dir, "bin")
-      @tgd = File.join(@data_src_dir, "lib", "ruby", "gems", @ruby_ver.api_version)
       @tld = File.join(@data_src_dir, "local")
       # The preload shim's in-image path once deploy_preload has staged it
       # (nil when absent): deploy_layout declares exactly what was staged —
@@ -139,7 +138,7 @@ module TebakoRuntimeBuilder
       FileUtils.mkdir_p(File.dirname(path))
       declaration = LAYOUT_DECLARATION.merge(
         "mount_root" => @mount_point,
-        "interpreter_api_version" => @ruby_ver.api_version
+        "interpreter_api_version" => interpreter_api_version
       )
       declaration["mount_root_override"] = true if @mount_root_override
       declaration["preload_shim"] = @preload_shim_in_image if @preload_shim_in_image
@@ -376,8 +375,8 @@ module TebakoRuntimeBuilder
     # in the stdlib dir (lib/ruby/<api>/bundler/, the gems/ dir keeps only
     # exe/); the gems/ glob covers layouts that hold the full gem there.
     def bundler_helpers_candidates
-      candidates = [File.join(@data_src_dir, "lib", "ruby", @ruby_ver.api_version, "bundler", "shared_helpers.rb")]
-      candidates += Dir.glob(File.join(@tgd, "gems", "bundler-*/lib/bundler/shared_helpers.rb"))
+      candidates = [File.join(@data_src_dir, "lib", "ruby", interpreter_api_version, "bundler", "shared_helpers.rb")]
+      candidates += Dir.glob(File.join(tgd, "gems", "bundler-*/lib/bundler/shared_helpers.rb"))
       candidates.uniq.sort
     end
 
@@ -438,7 +437,7 @@ module TebakoRuntimeBuilder
       # toolchain ruby is too broken to even run the probe (or is absent).
       puts "   ... host view of the packaging environment:"
       [@tbd, File.join(@data_src_dir, "lib", "ruby"),
-       File.join(@data_src_dir, "lib", "ruby", @ruby_ver.api_version)].each do |d|
+       File.join(@data_src_dir, "lib", "ruby", interpreter_api_version)].each do |d|
         puts "     #{d}: #{Dir.exist?(d) ? Dir.children(d).first(12).join(", ") : "(missing)"}"
       end
 
@@ -467,7 +466,7 @@ module TebakoRuntimeBuilder
         return
       end
 
-      api = @ruby_ver.api_version
+      api = interpreter_api_version
       rubygems_rb = File.join(@data_src_dir, "lib", "ruby", api, "rubygems.rb")
       present = File.file?(rubygems_rb)
       listing = Dir.exist?(File.dirname(rubygems_rb)) ? Dir.children(File.dirname(rubygems_rb)).first(20) : []
@@ -506,11 +505,30 @@ module TebakoRuntimeBuilder
     # (GEM_SPEC_CACHE, TEBAKO_PASS_THROUGH) is gone.
     def deploy_env
       env = {
-        "GEM_HOME" => @tgd,
-        "GEM_PATH" => @tgd
+        "GEM_HOME" => tgd,
+        "GEM_PATH" => tgd
       }
       env["RUBYLIB"] = toolchain_rubylib if @platform.msys?
       env
+    end
+
+    # The interpreter's ABI directory name (lib/ruby/<api>), read from the
+    # built tree's rbconfig.rb. A development/preview line carries an ABI
+    # suffix (ruby 4.1.0-preview2 installs lib/ruby/4.1.0+8): the version
+    # name alone cannot spell it, so the built tree is authoritative.
+    # Fallback: the major.minor.0 spelling when no tree is present (specs).
+    def interpreter_api_version
+      @interpreter_api_version ||= begin
+        rbconfig = Dir.glob(File.join(@data_src_dir, "lib", "ruby", "*", "*", "rbconfig.rb")).first
+        version = rbconfig && File.read(rbconfig)[/^\s*CONFIG\["ruby_version"\]\s*=\s*"([^"]+)"/, 1]
+        version || @ruby_ver.api_version
+      end
+    end
+
+    # The gem home inside the layout tree (lib/ruby/gems/<api>), following
+    # the built tree's ABI spelling.
+    def tgd
+      @tgd ||= File.join(@data_src_dir, "lib", "ruby", "gems", interpreter_api_version)
     end
 
     # On msys/mingw the toolchain ruby is always LOAD_RELATIVE (configure
@@ -523,7 +541,7 @@ module TebakoRuntimeBuilder
     # (bigdecimal/, rubygems/, ...), so a directory scan cannot pick it out.
     def toolchain_rubylib # rubocop:disable Metrics
       lib_ruby = File.join(@data_src_dir, "lib", "ruby")
-      api = @ruby_ver.api_version
+      api = interpreter_api_version
       rbconfig = Dir.glob(File.join(lib_ruby, api, "*", "rbconfig.rb")).first
       arch = rbconfig ? File.basename(File.dirname(rbconfig)) : nil
       roots = %w[site_ruby vendor_ruby].map { |b| File.join(lib_ruby, b, api) } << File.join(lib_ruby, api)

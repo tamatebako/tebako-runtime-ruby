@@ -93,6 +93,12 @@ RSpec.describe TebakoRuntimeBuilder::SourceFetcher do
         .to eq(["tfs-ruby-3.3.7-src-linux-musl.tar.gz"])
     end
 
+    it "names a prerelease version's asset" do
+      expect(described_class.scenario_asset_names("4.1.0-preview2",
+                                                  TebakoRuntimeBuilder::Platform.new("arm64-darwin23", "arm64")))
+        .to eq(["tfs-ruby-4.1.0-preview2-src.tar.gz"])
+    end
+
     it "resolves the two-pass msys scenario for msys/mingw" do
       expect(described_class.scenario_asset_names("3.3.7",
                                                   TebakoRuntimeBuilder::Platform.new("x64-mingw-ucrt", "x86_64")))

@@ -62,6 +62,15 @@ RSpec.describe TebakoRuntimeBuilder::BootSmoke, :boot_smoke do
       expect(artifact.platform_id).to eq("windows-ucrt64")
     end
 
+    it "parses a prerelease ruby version in the artifact name" do
+      artifact = described_class::Artifact.new("tebako-runtime-0.17.25-ruby-4.1.0-preview2-macos-arm64")
+      expect(artifact.tebako_version).to eq("0.17.25")
+      expect(artifact.ruby_version).to eq("4.1.0-preview2")
+      expect(artifact.platform_id).to eq("macos-arm64")
+      expect(artifact.ruby_major).to eq(4)
+      expect(artifact.ruby_base_version).to eq("4.1.0")
+    end
+
     it "rejects a name that is not a runtime artifact" do
       expect { described_class::Artifact.new("tfs-ruby-3.3.7-src.tar.gz") }
         .to raise_error(TebakoRuntimeBuilder::Error, /not a tebako runtime artifact name/)
@@ -527,7 +536,7 @@ RSpec.describe TebakoRuntimeBuilder::BootSmoke, :boot_smoke do
       it "boots ruby and prints the expected RUBY_VERSION" do
         expect(run).to be_booted, boot_failure(run)
         expect(run.state("ruby_version")).to eq("ok")
-        expect(run.detail("ruby_version")).to eq(artifact.ruby_version)
+        expect(run.detail("ruby_version")).to eq(artifact.ruby_base_version)
       end
 
       it "exports the compiled-in contract version, matching contract.yml (roadmap 45)" do
