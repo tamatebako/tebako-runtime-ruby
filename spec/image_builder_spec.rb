@@ -165,6 +165,15 @@ RSpec.describe TebakoRuntimeBuilder::ImageBuilder do
       )
     end
 
+    it "flows the built tree's ABI spelling into interpreter_api_version (preview +N ABI)" do
+      rbconfig = File.join(data_src_dir, "lib", "ruby", "4.1.0+8", "arm64-darwin23", "rbconfig.rb")
+      FileUtils.mkdir_p(File.dirname(rbconfig))
+      File.write(rbconfig, %(  CONFIG["ruby_version"] = "4.1.0+8"\n))
+
+      layout = layout_for("4.1.0-preview2")
+      expect(layout["interpreter_api_version"]).to eq("4.1.0+8")
+    end
+
     it "emits the override grant only for a source declaring the capability (spec 17 §1)" do
       expect(layout_for("4.0.6", mount_point: "A:/t", mount_root_override: true)).to include(
         "mount_root" => "A:/t",

@@ -207,6 +207,11 @@ module TebakoRuntimeBuilder
         env = config.merge(header_overrides(config))
                     .transform_keys { |key| "RBCONFIG_#{key}" }
                     .merge("RUBY" => @executable, "CARGO_TARGET_DIR" => File.join(dir, "target"))
+        # rb-sys 0.9.130 ships Rust stable-API impls through ruby_4_0
+        # only; the compiled fallback lets a newer line (4.1 preview)
+        # build while RustThenCompiled still prefers the Rust impl where
+        # one exists (stable lines unchanged).
+        env["RB_SYS_STABLE_API_COMPILED_FALLBACK"] = "1"
         env["TEBAKO_RUNTIME_IMAGE"] = @image if @image
         env["RUSTFLAGS"] = rustflags if platform.linux_musl?
         env["BINDGEN_EXTRA_CLANG_ARGS"] = bindgen_extra_clang_args(toolchain(config))
