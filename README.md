@@ -120,6 +120,64 @@ TEBAKO_RUNTIME_IMAGE=$PWD/runtime-packages/<runtime>.tfs \
   runtime-packages/<runtime> --tebako-extract layout
 ```
 
+### Preview rehearsal (local only)
+
+A prerelease ruby line — for example `4.1.0-preview2` — can be rehearsed
+end-to-end before release day, without touching the stable source pin or
+the matrix vocabulary. In a `tamatebako/ruby` checkout, roll the patched
+source tarball into a local mirror (the tool never modifies that repo's
+`versions.yml`):
+
+```sh
+tools/preview_rehearsal 4.1.0-preview2 \
+  --tarball /path/to/ruby-4.1.0-preview2.tar.gz \
+  --sha256 <sha256 of the official tarball> \
+  --output /tmp/ruby-preview-mirror
+```
+
+Then build the runtime against that mirror:
+
+```sh
+TEBAKO_RUST_LIBDIR=/path/to/staged-link-unit \
+  tools/build_runtime --ruby 4.1.0-preview2 \
+    --src-release preview-4.1.0-preview2 \
+    --src-mirror file:///tmp/ruby-preview-mirror \
+    --prefix /tmp/ruby-preview-prefix \
+    --output runtime-packages/tebako-runtime-$(cat VERSION)-ruby-4.1.0-preview2-macos-arm64
+```
+
+`TEBAKO_RUST_LIBDIR` names the staged v2 link unit (`libtebako_driver.a`
++ `libtfs.a` + `closure/`, downloaded from the `contract.yml`
+`link_unit_release` as the CI legs do). Ruby's version parser accepts
+`x.y.z-suffix`; API/lib versions and predicates derive from the numeric
+`x.y.z` line (`4.1.0-preview2` -> API 4.1.0, lib 410, `ruby40?`/ZJIT
+true), and artifact names carry the suffix in the ruby segment
+(`tebako-runtime-0.17.25-ruby-4.1.0-preview2-macos-arm64`). The
+`scripts/compute_matrix.rb` and `tools/sync_matrix_vocabulary.rb`
+asset-name regexes accept the suffix too. A development snapshot's
+installed ABI directory carries Ruby's `RUBY_ABI_VERSION` suffix
+(4.1.0-preview2 installs `lib/ruby/4.1.0+8`); the deploy pass flows the
+built tree's `rbconfig.rb` `ruby_version` into the image layout's
+`interpreter_api_version` and gem-home paths, and the boot-smoke probe
+reads `RbConfig` instead of reconstructing `<major>.<minor>.0`.
+
+Boot-smoke the built pair exactly as CI does:
+
+```sh
+TEBAKO_RUNTIME_ROOT=/tmp/ruby-preview-output bundle exec rspec --tag boot_smoke
+```
+
+A build with the default `--prefix .build` finds the stashed headers and
+the `tfs` CLI the fixture needs without extra variables. For another
+prefix, point the fixture at them:
+`TEBAKO_SMOKE_RUBY_HEADERS=<prefix>/deps/stash_<version>/include/ruby-<abi>`
+and
+`TEBAKO_SMOKE_TFS=<prefix>/downloads/tfs/<sha256>/tfs-<release>-<platform>`.
+
+Preview rehearsal is local only: preview versions never enter
+`.github/matrix.json`, are never published, and release day stays the
+stable source release pin + matrix vocabulary sync.
+
 ## CI layout
 
 `.github/workflows/` holds a multi-staged hierarchy:

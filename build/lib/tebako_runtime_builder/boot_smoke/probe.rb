@@ -411,8 +411,7 @@ module BootSmokeProbe # rubocop:disable Metrics/ModuleLength
   STDLIB_READ_FILES = %w[rubygems.rb bundler.rb tmpdir.rb fileutils.rb].freeze
 
   def self.read_stdlib_check
-    api = "#{RUBY_VERSION.split(".")[0, 2].join(".")}.0"
-    results = STDLIB_READ_FILES.to_h { |name| [name, stdlib_file_read_size(api, name)] }
+    results = STDLIB_READ_FILES.to_h { |name| [name, stdlib_file_read_size(interpreter_api_version, name)] }
     bad = results.reject { |_name, (size, read)| size.positive? && size == read }
     raise "image stdlib reads return wrong content: #{stdlib_read_detail(results)}" unless bad.empty?
 
@@ -421,6 +420,15 @@ module BootSmokeProbe # rubocop:disable Metrics/ModuleLength
 
   def self.stdlib_read_detail(results)
     results.map { |name, (size, read, head)| "#{name}:size=#{size},read=#{read},head=#{head}" }.join(" ")
+  end
+
+  # The interpreter's actual ABI directory name (lib/ruby/<api>), from
+  # rbconfig: a development/preview line carries an ABI suffix
+  # (4.1.0-preview2 -> 4.1.0+8); the major.minor.0 spelling is only the
+  # release-line shape.
+  def self.interpreter_api_version
+    require "rbconfig"
+    RbConfig::CONFIG["ruby_version"]
   end
 
   def self.stdlib_file_read_size(api, name)
@@ -476,7 +484,7 @@ module BootSmokeProbe # rubocop:disable Metrics/ModuleLength
     raise "missing #{path} in the env image (pre-era image — rebuild with the current factory)" unless File.file?(path)
 
     layout = YAML.safe_load_file(path)
-    api = "#{RUBY_VERSION.split(".")[0, 2].join(".")}.0"
+    api = interpreter_api_version
     expected = {
       "schema" => "layout",
       "schema_version" => 1,

@@ -67,6 +67,33 @@ RSpec.describe TebakoRuntimeBuilder::RubyVersion do
     end
   end
 
+  describe "a prerelease version (4.1.0-preview2)" do
+    subject(:rv) { described_class.new("4.1.0-preview2") }
+
+    it "accepts the x.y.z-suffix grammar" do
+      expect(rv.ruby_version).to eq("4.1.0-preview2")
+      expect { described_class.new("4.1.0-rc1") }.not_to raise_error
+    end
+
+    it "derives the numeric ABI line, lib version and predicates from major.minor" do
+      expect(rv.api_version).to eq("4.1.0")
+      expect(rv.lib_version).to eq("410")
+      expect(rv.major_minor).to eq([4, 1])
+      expect(rv.ruby40?).to be(true)
+      expect(rv.ruby34?).to be(true)
+      expect(rv.ruby3x7?).to be(true)
+      expect(rv.msys_arm64_capable?).to be(true)
+      expect(rv.msys_dll_name("windows-ucrt64")).to eq("x64-ucrt-ruby410.dll")
+    end
+
+    it "rejects a malformed prerelease suffix" do
+      expect { described_class.new("4.1.0-") }
+        .to raise_error(TebakoRuntimeBuilder::Error, /Invalid Ruby version format/)
+      expect { described_class.new("4.1.0-preview 2") }
+        .to raise_error(TebakoRuntimeBuilder::Error, /Invalid Ruby version format/)
+    end
+  end
+
   it "rejects malformed versions" do
     expect { described_class.new("3.3") }.to raise_error(TebakoRuntimeBuilder::Error, /Invalid Ruby version format/)
   end

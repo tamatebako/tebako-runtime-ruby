@@ -127,8 +127,13 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     "macos" => "linux-gnu"
   }.freeze
   # Asset name → [version, scenario]: the source release's naming
-  # contract (unsuffixed = the linux-gnu scenario).
-  ASSET_SCENARIO = /\Atfs-ruby-(\d+\.\d+\.\d+)-src(?:-(linux-musl|msys))?(?:-pass[12])?\.tar\.gz\z/
+  # contract (unsuffixed = the linux-gnu scenario). A prerelease ruby
+  # suffix (4.1.0-preview2) rides the version segment.
+  ASSET_SCENARIO = /
+    \Atfs-ruby-
+    (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)
+    -src(?:-(linux-musl|msys))?(?:-pass[12])?\.tar\.gz\z
+  /x
 
   def initialize(argv, fetcher_factory: nil, differ: nil, link_unit_assets: nil)
     @platform = parse_platform(argv)

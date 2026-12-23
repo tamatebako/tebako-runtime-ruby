@@ -70,7 +70,7 @@ class VocabularySync
   # A release's published version set is the unsuffixed linux-gnu source
   # asset names in its SHA256SUMS (every onboarded version ships the base
   # scenario; scenario-suffixed assets name no new versions).
-  VERSION_ASSET = /\Atfs-ruby-(\d+\.\d+\.\d+)-src\.tar\.gz\z/
+  VERSION_ASSET = /\Atfs-ruby-(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)-src\.tar\.gz\z/
   MATRIX = File.expand_path("../.github/matrix.json", __dir__).freeze
   SUMS_LINE = /\A([0-9a-f]{64})\s+\*?(\S+)\z/i
 

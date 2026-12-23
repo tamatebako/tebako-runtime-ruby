@@ -54,6 +54,12 @@ RSpec.describe TebakoRuntimeBuilder::Capabilities do
       expect(described_class.for(ruby_version: "4.0.6", platform_id: "windows-ucrt64")).to eq([])
       expect(described_class.for(ruby_version: "3.3.12", platform_id: "windows-ucrt64")).to eq([])
     end
+
+    it "treats a prerelease of a supported line by its numeric ABI line" do
+      expect(described_class.for(ruby_version: "4.1.0-preview2", platform_id: "macos-arm64"))
+        .to eq(%w[yjit zjit])
+      expect(described_class.for(ruby_version: "4.1.0-preview2", platform_id: "windows-ucrt64")).to eq([])
+    end
   end
 
   # Parity with boot smoke is by construction: BootSmoke#derived_yjit_state

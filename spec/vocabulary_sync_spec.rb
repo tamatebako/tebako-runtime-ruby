@@ -64,6 +64,15 @@ RSpec.describe VocabularySync do
       end
     end
 
+    it "recognizes a prerelease version's base asset" do
+      Dir.mktmpdir do |dir|
+        sums = File.join(dir, "SHA256SUMS-preview")
+        File.write(sums, "#{"a" * 64}  tfs-ruby-4.1.0-preview2-src.tar.gz\n" \
+                         "#{"b" * 64}  tfs-ruby-4.1.0-preview2-src-linux-musl.tar.gz\n")
+        expect(sync_for("unused").versions_for(sums)).to eq(["4.1.0-preview2"])
+      end
+    end
+
     it "reads a release tag's published index through the fetcher seam" do
       fetcher = lambda do |release|
         raise "unexpected release #{release}" unless release == "v0.2.38"
