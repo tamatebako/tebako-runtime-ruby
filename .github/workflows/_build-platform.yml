@@ -1276,6 +1276,29 @@ jobs:
           # readline/libunistring), so it keeps a short bounded attempt +
           # retry. Every timeout kills the whole process tree (brew bundle
           # spawns brew installs that survive a kill of the parent).
+          #
+          # zlib.net stopped serving downloads (it answers with a
+          # suspended-account page, which curl stores as a 200 and brew
+          # then rejects on checksum), and the Intel legs compile zlib from
+          # source because Homebrew ships no x86_64 bottle. Seed the brew
+          # cache from the formula's own GitHub mirror when the cache is
+          # cold, verifying the formula's checksum, so the source legs
+          # never fetch the dead origin. A zlib bump must move the URL and
+          # checksum here together with ./Brewfile.
+          zlib_url="https://zlib.net/zlib-1.4.tar.gz"
+          zlib_sha="02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584"
+          zlib_cache="$(brew --cache)/downloads/$(printf '%s' "$zlib_url" | shasum -a 256 | cut -d' ' -f1)--zlib-1.4.tar.gz"
+          if [ ! -f "$zlib_cache" ]; then
+            mkdir -p "$(dirname "$zlib_cache")"
+            curl -fsSL --retry 3 -o "$zlib_cache.part" \
+              https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz || true
+            if [ "$(shasum -a 256 "$zlib_cache.part" 2>/dev/null | cut -d' ' -f1)" = "$zlib_sha" ]; then
+              mv "$zlib_cache.part" "$zlib_cache"
+              echo "seeded the zlib source cache from the GitHub mirror"
+            else
+              rm -f "$zlib_cache.part"
+            fi
+          fi
           kill_tree() {
             local pid=$1 sig=$2 child
             for child in $(pgrep -P "$pid" 2>/dev/null); do kill_tree "$child" "$sig"; done
