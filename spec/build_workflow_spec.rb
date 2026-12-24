@@ -726,47 +726,29 @@ RSpec.describe "publish coordinator workflow" do
     # the REST releases endpoint embeds every asset row and 504s at
     # catalog scale (the v0.17.1 registry_only repairs).
     expect(run).to include("gh api graphql", "tagName", "isDraft", 'startswith($v + "-")')
-    # Both rediscovery copies (this render step AND the aggregate-index
-    # step) must exclude the bare v<ver> aggregate-index release when
-    # suffixed shard tags exist; the aggregate object carries no
-    # .manifest.json shards and fails the per-shard renderer on arrival.
+    # The rediscovery must defensively exclude a bare v<ver> aggregate-index
+    # release object left behind by an older producer (retired, tebako#1322):
+    # that object carries no .manifest.json shards and would fail the
+    # per-shard renderer if fed to it.
     expect(run.scan("select(startswith($v + \"-\"))")).not_to be_empty
     expect(run).to include("$suffixed", "then $suffixed else")
     expect(run).not_to include("/releases?per_page=100")
     expect(publish.fetch("if")).to include("steps.render.outcome == 'success'")
   end
 
-  # tebako#1265 / trr#468: a sharded publish has no manifest.json under
-  # the monolithic v<ver> tag; the coordinator's tail publishes a tiny
-  # index-only aggregate release object there (the union of every shard
-  # card + derived sums, signed) so the product-default channel can
-  # enumerate versions for a prefless install. The shards stay the byte
-  # store. Locked structurally + the force_rebuild cleanup of the object.
-  it "publishes the version-level aggregate index for sharded releases (tebako#1265)" do
-    step = release_steps.find { |s| s["name"] == "Publish the version-level aggregate index (channel-4 prefless resolution)" }
-    expect(step).not_to be_nil
-    expect(step["if"]).to include("!inputs.audit", "inputs.registry_only", "inputs.publish")
-    run = step.fetch("run")
-    expect(run).to include(
-      "shard_count", "-le 1", "REGISTRY_VERSION_INPUT",
-      "gh api graphql", "rediscover the shard tags",
-      "gh release download", "*.manifest.json",
-      "jq -s 'sort_by(.filename)'",
-      "SHA256SUMS.txt", "manifest.json",
-      "gh release delete", "--cleanup-tag=false",
-      "gh release create", "bundle exec tebako-release sign"
-    )
-    # The signing env rides the same org secrets/vars as the legs' signer.
-    expect(step.dig("env", "TEBAKO_RELEASE_SIGNING_ENABLED")).to eq("${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}")
-    expect(step.dig("env", "TEBAKO_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}")
-    expect(step.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}")
-    # A forced sharded republication deletes the stale index-only object
-    # alongside the shard objects (the tail republishes it fresh).
-    prepare = workflow.fetch("jobs").fetch("prepare-release").fetch("steps")
-                      .find { |s| s["name"] == "Delete the release object(s), keeping the tag(s)" }
-    expect(prepare.fetch("run")).to include(
-      "aggregate-index", '. // [] | length', "-gt 1", "gh release delete", "--cleanup-tag=false"
-    )
+  # tebako#1322: manifest.json + SHA256SUMS.txt are never release assets.
+  # The retracted channel-4 aggregate-index step (tebako#1265 / trr#468)
+  # is deleted from the workflow and its two file names must not reappear
+  # in any release-writing step. A sharded publish's enumeration belongs
+  # to the registry; the shard tags remain the byte and card store.
+  it "never publishes an aggregate index (manifest.json + SHA256SUMS.txt) (tebako#1322)" do
+    expect(release_steps.map { |s| s["name"].to_s }.grep(/version-level aggregate|aggregate index/i)).to be_empty
+    release_steps.each do |step|
+      code = step["run"].to_s.lines.reject { |l| l.strip.start_with?("#") }.join
+      expect(code).not_to include("SHA256SUMS.txt"), "#{step['name']} still writes SHA256SUMS.txt"
+      expect(code).not_to match(/gh release create[^\n]*manifest\.json/),
+                              "#{step['name']} still publishes a manifest.json release object"
+    end
   end
 
   # trr#241's remaining acceptance: the render is asserted against the
