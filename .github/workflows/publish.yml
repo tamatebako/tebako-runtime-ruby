@@ -621,6 +621,23 @@ jobs:
           jq -r '.[] | "\(.sha256)  \(.filename)\n\(.image.sha256)  \(.image.filename)"' "$work/manifest.json" > "$work/SHA256SUMS.txt"
           tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1; then
+            # The recreate below deletes every asset on the object. Only the
+            # aggregate index's own files may live here: a single-line
+            # publish into the bare tag (e.g. a targeted `ruby_filter=<ver>`
+            # macos run on a version whose other legs are sharded) would put
+            # platform assets here, and deleting the release object would
+            # destroy them (measured 2026-12-24: the 0.17.26 macos 4.0.10
+            # assets were lost exactly this way when a registry_only run
+            # rebuilt the aggregate index). Fail closed; move such assets to
+            # a shard tag (`-f release_tag=v<ver>-ruby<line>-<platform>`).
+            foreign="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -vE '^(manifest\.json|SHA256SUMS\.txt)(\.(asc|pqc\.asc))?$' || true)"
+            if [ -n "$foreign" ]; then
+              echo "::error::refusing to recreate the aggregate-index release $tag — it carries non-index assets:"
+              printf '  %s\n' $foreign
+              echo "::error::move those assets to a shard tag (v<ver>-ruby<line>-<platform>) before re-rendering the aggregate index"
+              exit 1
+            fi
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false
             for _ in 1 2 3 4 5 6 7 8 9 10; do
               gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 || break
@@ -968,15 +985,31 @@ jobs:
           branch="publish/v${version}-default-runtime"
           git config user.name "tebako-ci"
           git config user.email "tebako@ribose.com"
-          git fetch origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || true
+          # The probe carries the branch's own value when it exists, so the
+          # push below leases against the exact commit the bot read: a
+          # foreign push since the read still loses the race (refused), a
+          # re-run of the bot's own earlier push wins it (updates). Without
+          # the explicit expectation a shallow clone has no tracking ref
+          # and --force-with-lease treats the branch as absent — every
+          # re-run dies "stale info" on a branch the first run created.
+          git fetch --depth 1 origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || true
+          lease=""
+          if expected="$(git rev-parse --verify --quiet "refs/remotes/origin/$branch")"; then
+            lease="--force-with-lease=refs/heads/$branch:${expected}"
+          fi
           git checkout -b "$branch" 2>/dev/null || git checkout "$branch"
-          sed -i "s/^pub const DEFAULT_TEBAKO_VERSION: &str = \".*\";$/pub const DEFAULT_TEBAKO_VERSION: \&str = \"${version}\";/" "$file"
-          git add "$file"
-          if git diff --cached --quiet; then
+          if [ -n "$expected" ] && git show "${expected}:${file}" 2>/dev/null \
+             | grep -q "^pub const DEFAULT_TEBAKO_VERSION: &str = \"${version}\";$"; then
             echo "$branch already carries exactly this bump — no push"
           else
-            git commit -m "resolve: DEFAULT_TEBAKO_VERSION → ${version} (tamatebako/tebako#1072)"
-            git push --force-with-lease origin "$branch"
+            sed -i "s/^pub const DEFAULT_TEBAKO_VERSION: &str = \".*\";$/pub const DEFAULT_TEBAKO_VERSION: \&str = \"${version}\";/" "$file"
+            git add "$file"
+            if git diff --cached --quiet; then
+              echo "$branch already carries exactly this bump — no push"
+            else
+              git commit -m "resolve: DEFAULT_TEBAKO_VERSION → ${version} (tamatebako/tebako#1072)"
+              git push $lease origin "HEAD:refs/heads/$branch"
+            fi
           fi
 
           probe() { gh pr list --repo tamatebako/tebako --head "$branch" --state open --json number --jq '.[0].number // empty'; }
