@@ -14075,12 +14075,12 @@ payloads:
         abi: aarch64-linux-musl
       aarch64-macos:
         artifact: tebako-runtime-0.17.26-ruby-4.0.10-macos-arm64
-        sha256: 0371e5653ff031363c704a9e34b0d50509dc677755356b5c88c1cfef699f0774
+        sha256: aa650aee9f9b0c5a90c33998c5ae474cc0489cbe1704777f80180b2145ee96ba
         release:
-          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26-ruby4.0-macos
         blksum:
           filename: tebako-runtime-0.17.26-ruby-4.0.10-macos-arm64.tfs.blksum.json
-          sha256: 333e8493d5185a3fcad36261df46dfcb8e6dac74f503632e5a7fab823ef5eed4
+          sha256: 24bbb4a19703ff248678fdeebd14fa52f6f3134c021970ab0f14d73634cb7fdc
         abi: arm64-darwin-23
       aarch64-windows-ucrt:
         artifact: tebako-runtime-0.17.26-ruby-4.0.10-windows-ucrt-arm64
@@ -14111,12 +14111,12 @@ payloads:
         abi: x86_64-linux-musl
       x86_64-macos:
         artifact: tebako-runtime-0.17.26-ruby-4.0.10-macos-x86_64
-        sha256: 4fbb05c78d1a82a8eb4b5f3e0cd9937849d331b9f0d106856c2f1c2271a16f78
+        sha256: 00b9ef3b72e2b0ec92f67a4f93e65a06b350357b332737a1903c041f11ea9eb9
         release:
-          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26-ruby4.0-macos
         blksum:
           filename: tebako-runtime-0.17.26-ruby-4.0.10-macos-x86_64.tfs.blksum.json
-          sha256: e24e71655dbdfbcb9c6092a30f1e6e47c2db05dff8cdf2b050bc401948daa516
+          sha256: 43697b9f1ac3e6d5bf2efda75838fe4a86ecd55cf413b9b622f9e7efd4a9d6d6
         abi: x86_64-darwin-23
       x86_64-windows-ucrt:
         artifact: tebako-runtime-0.17.26-ruby-4.0.10-windows-ucrt64
@@ -14128,6 +14128,6 @@ payloads:
           sha256: d3b09744de253be635b49f435e429b8ee061d1d4ee0e913f4fdc15163bb75e4f
         abi: x64-mingw-ucrt
     release:
-      ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26-ruby4.0-linux-musl
+      ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26-ruby4.0-macos
   default: 4.0.10-0.17.26
   implementation: mri
