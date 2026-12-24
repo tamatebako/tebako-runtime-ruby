@@ -621,6 +621,23 @@ jobs:
           jq -r '.[] | "\(.sha256)  \(.filename)\n\(.image.sha256)  \(.image.filename)"' "$work/manifest.json" > "$work/SHA256SUMS.txt"
           tag="v$version"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1; then
+            # The recreate below deletes every asset on the object. Only the
+            # aggregate index's own files may live here: a single-line
+            # publish into the bare tag (e.g. a targeted `ruby_filter=<ver>`
+            # macos run on a version whose other legs are sharded) would put
+            # platform assets here, and deleting the release object would
+            # destroy them (measured 2026-12-24: the 0.17.26 macos 4.0.10
+            # assets were lost exactly this way when a registry_only run
+            # rebuilt the aggregate index). Fail closed; move such assets to
+            # a shard tag (`-f release_tag=v<ver>-ruby<line>-<platform>`).
+            foreign="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
+              --jq '.assets[].name' | grep -vE '^(manifest\.json|SHA256SUMS\.txt)(\.(asc|pqc\.asc))?$' || true)"
+            if [ -n "$foreign" ]; then
+              echo "::error::refusing to recreate the aggregate-index release $tag — it carries non-index assets:"
+              printf '  %s\n' $foreign
+              echo "::error::move those assets to a shard tag (v<ver>-ruby<line>-<platform>) before re-rendering the aggregate index"
+              exit 1
+            fi
             gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false
             for _ in 1 2 3 4 5 6 7 8 9 10; do
               gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 || break
