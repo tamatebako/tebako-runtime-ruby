@@ -13848,5 +13848,18 @@ payloads:
         abi: x64-mingw-ucrt
     release:
       ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.25-ruby4.0-macos
-  default: 4.0.10-0.17.25
+  - version: 4.0.10-0.17.26
+    platforms:
+      aarch64-macos:
+        artifact: tebako-runtime-0.17.26-ruby-4.0.10-macos-arm64
+        sha256: 0371e5653ff031363c704a9e34b0d50509dc677755356b5c88c1cfef699f0774
+        release:
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
+        blksum:
+          filename: tebako-runtime-0.17.26-ruby-4.0.10-macos-arm64.tfs.blksum.json
+          sha256: 333e8493d5185a3fcad36261df46dfcb8e6dac74f503632e5a7fab823ef5eed4
+        abi: arm64-darwin-23
+    release:
+      ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
+  default: 4.0.10-0.17.26
   implementation: mri
