@@ -13859,6 +13859,15 @@ payloads:
           filename: tebako-runtime-0.17.26-ruby-4.0.10-macos-arm64.tfs.blksum.json
           sha256: 333e8493d5185a3fcad36261df46dfcb8e6dac74f503632e5a7fab823ef5eed4
         abi: arm64-darwin-23
+      x86_64-macos:
+        artifact: tebako-runtime-0.17.26-ruby-4.0.10-macos-x86_64
+        sha256: 4fbb05c78d1a82a8eb4b5f3e0cd9937849d331b9f0d106856c2f1c2271a16f78
+        release:
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
+        blksum:
+          filename: tebako-runtime-0.17.26-ruby-4.0.10-macos-x86_64.tfs.blksum.json
+          sha256: e24e71655dbdfbcb9c6092a30f1e6e47c2db05dff8cdf2b050bc401948daa516
+        abi: x86_64-darwin-23
     release:
       ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26
   default: 4.0.10-0.17.26
