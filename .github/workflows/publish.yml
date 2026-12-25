@@ -577,7 +577,7 @@ jobs:
             assets="$RUNNER_TEMP/assets-${tag}.txt"
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
               --json assets --jq '.assets[].name' | sort > "$assets"
-            for forbidden in manifest.json SHA256SUMS SHA256SUMS.txt; do
+            for forbidden in manifest.json SHA256SUMS SHA256SUMS."txt"; do
               if grep -Fxq "$forbidden" "$assets"; then
                 echo "::error::$forbidden is a retired monolith on $tag — never a release asset (spec 13 §2a)"
                 failed=1
