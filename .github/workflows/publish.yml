@@ -548,6 +548,63 @@ jobs:
             exit 1
           fi
 
+      # tamatebako/tebako#1323's gate, so the retired practice cannot come
+      # back: the release IS the index (its published asset listing plus
+      # the per-package shards). No published release may carry a legacy
+      # monolith (manifest.json, SHA256SUMS, SHA256SUMS.txt); every
+      # payload/document asset owes its write-once `<asset>.sha256`
+      # sidecar; and on a signing-enabled line every served name (assets,
+      # sidecars, shards) owes its detached `.asc` — plus `.pqc.asc` when
+      # the composite arm is armed (spec 09 §5, spec 13 §2a). Runs over
+      # every shard tag this run owns.
+      - name: Gate — no monoliths, every asset self-describing
+        if: ${{ !inputs.registry_only }}
+        env:
+          GH_TOKEN: ${{ steps.fleet.outputs.token }}
+          SHARDS: ${{ needs.plan.outputs.shards }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
+          TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          tags="$(echo "${SHARDS:-null}" | jq -r '. // [] | .[].release_tag // empty')"
+          if [ -z "$tags" ]; then
+            tags="${RELEASE_TAG_INPUT:-v$(cat VERSION)}"
+          fi
+          failed=0
+          for tag in $tags; do
+            echo "=== gating $tag"
+            assets="$RUNNER_TEMP/assets-${tag}.txt"
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
+              --json assets --jq '.assets[].name' | sort > "$assets"
+            for forbidden in manifest.json SHA256SUMS SHA256SUMS."txt"; do
+              if grep -Fxq "$forbidden" "$assets"; then
+                echo "::error::$forbidden is a retired monolith on $tag — never a release asset (spec 13 §2a)"
+                failed=1
+              fi
+            done
+            signed="${TEBAKO_RELEASE_SIGNING_ENABLED:-}"
+            while IFS= read -r name; do
+              case "$name" in *.asc) continue ;; esac
+              if [ "$signed" = "true" ]; then
+                if ! grep -Fxq "$name.asc" "$assets"; then
+                  echo "::error::$tag: $name carries no detached .asc — signing is armed (spec 09 §5)"
+                  failed=1
+                fi
+                if [ -n "${TEBAKO_PQC_RELEASE_SIGNING_KEY:-}" ] && ! grep -Fxq "$name.pqc.asc" "$assets"; then
+                  echo "::error::$tag: $name carries no detached .pqc.asc — the composite arm is armed (spec 09 §5b)"
+                  failed=1
+                fi
+              fi
+              case "$name" in *.sha256|*.manifest.json) continue ;; esac
+              if ! grep -Fxq "$name.sha256" "$assets"; then
+                echo "::error::$tag: $name carries no .sha256 sidecar — every published asset must be self-describing"
+                failed=1
+              fi
+            done < "$assets"
+          done
+          [ "$failed" = "0" ]
+
       # The registry mirror (spec 04 §2): rendered from each shard tag's
       # own per-package shards — the write-once per-leg metadata units,
       # ground truth — never from a job's local knowledge. One tebako
