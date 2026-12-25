@@ -2036,7 +2036,20 @@ jobs:
               # process, and without the pair the /opt/cargo/bin shim probes
               # an empty $HOME/.rustup and names no default toolchain.
               apk add --no-cache ruby ruby-dev build-base ruby-bundler git \
-                curl bash ca-certificates clang19-libclang >/dev/null
+                curl bash ca-certificates clang19 clang19-libclang >/dev/null
+              # Ruby 4.1 RbConfig carries the clang-only warning flags the
+              # build compiler recorded (-fdeclspec, -Wextra-tokens,
+              # -Wdivision-by-zero, -Wshorten-64-to-32). rb-sys probes for
+              # an unversioned clang and, missing it, falls back to cc
+              # (gcc) while still passing those flags (the 4.1.0 musl boot
+              # smoke failed: unrecognized command-line option
+              # -fdeclspec). Provide the unversioned name so the
+              # stable-API compile uses clang, matching the recorded flags.
+              if [ ! -e /usr/bin/clang ]; then
+                clang_bin="$(command -v clang-19 || command -v clang || true)"
+                [ -n "$clang_bin" ] || { echo "no clang binary after apk add clang19" >&2; exit 1; }
+                ln -s "$clang_bin" /usr/bin/clang
+              fi
               bash ci/prepare-rust-toolchain.sh
               # bindgen dlopens libclang via clang-sys, whose probe list
               # names the debian/llvm-config spellings — not alpine'"'"'s
