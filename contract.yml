@@ -285,6 +285,12 @@ macos_deployment_target: "14.0"
 # (the rhoella-cldr data package's case, tebako#1192). A runtime pair
 # built from this pin serves native reads of declared subtrees on
 # windows; POSIX pairs are unchanged (preload covers them).
+# v2.8.109 -> v2.8.110: v2.8.109 exports TEBAKO_PACKAGE_PATH from the
+# driver (spec 17 section 2.4, tebako#1304); v2.8.110 fixes a pressed
+# package exec'd from inside a payload (tebako#1317) — the preload's
+# interposed exec/spawn probes the target's tpkg trailer and strips the
+# outer namespace contract for a package target, so a nested package
+# boot no longer inherits the outer mount table (SIGSEGV on Linux).
 link_unit_release: "v2.8.110"
 
 # The registry-render gate's reader pin (trr#241): the tamatebako/tebako
