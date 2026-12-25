@@ -274,10 +274,11 @@ jobs:
             fi
             echo "release object for $tag recreated (tag kept) — every leg's publish is a pure create"
           done
-          # A sharded run also owns a tiny index-only release object under the
-          # version tag v<VERSION> (tebako#1265 / trr#468): delete it here too
-          # so no stale aggregate index points at shard names mid-flight — the
-          # coordinator's tail republishes it after every shard lands.
+          # Legacy cleanup only: older releases carried an index-only
+          # aggregate release object under v<VERSION> (tebako#1265, retired
+          # by tebako#1322). A force_rebuild still removes one if present;
+          # the tail never republishes it — manifest.json / SHA256SUMS.txt
+          # are no longer release assets.
           shard_count="$(echo "${SHARDS:-null}" | jq -r '. // [] | length')"
           if [ "$shard_count" -gt 1 ]; then
             root_tag="v$(cat VERSION)"
@@ -547,114 +548,6 @@ jobs:
             exit 1
           fi
 
-      # The version-level aggregate index (tebako#1265 / trr#468): a
-      # multi-line publish shards the payload bytes across
-      # v<ver>-ruby<line>-<platform> (the dual-signature asset set crosses
-      # the 1000-asset release cap), so the monolithic v<ver> release has
-      # no manifest.json — and the product-default channel (channel 4)
-      # needs one to enumerate released versions for a prefless install.
-      # Publish a tiny index-only release object under the kept version
-      # tag: the union of every shard card, its derived sums, and the
-      # signature arm's siblings. The shards remain the byte store.
-      - name: Publish the version-level aggregate index (channel-4 prefless resolution)
-        if: ${{ !inputs.audit && (inputs.registry_only || github.event_name == 'repository_dispatch' || inputs.publish) }}
-        env:
-          GH_TOKEN: ${{ steps.fleet.outputs.token }}
-          SHARDS: ${{ needs.plan.outputs.shards }}
-          REGISTRY_VERSION_INPUT: ${{ inputs.registry_version }}
-          TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
-          TEBAKO_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}
-          TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          version="${REGISTRY_VERSION_INPUT:-}"
-          version="${version:-$(cat VERSION 2>/dev/null || true)}"
-          [ -n "$version" ] || { echo "::error::cannot name the aggregate index version — no registry_version input and no VERSION file"; exit 1; }
-          shards="${SHARDS:-}"
-          if [ -z "$shards" ] || [ "$shards" = "null" ] || [ "$shards" = "[]" ]; then
-            # registry_only skips the plan job: rediscover the shard tags
-            # from the release objects exactly as the render step does
-            # (GraphQL tagName-only listing; same emission order).
-            releases_json="$RUNNER_TEMP/aggregate-releases.json"
-            if ! gh api graphql --paginate --slurp \
-                 -f owner="${GITHUB_REPOSITORY%/*}" -f repo="${GITHUB_REPOSITORY#*/}" \
-                 -f query='query($owner: String!, $repo: String!, $endCursor: String) {
-                   repository(owner: $owner, name: $repo) {
-                     releases(first: 100, after: $endCursor, orderBy: {field: CREATED_AT, direction: DESC}) {
-                       nodes { tagName isDraft }
-                       pageInfo { hasNextPage endCursor }
-                     }
-                   }
-                 }' > "$releases_json"; then
-              echo "::error::could not list the releases to rediscover the shard tags for v${version} — a transient API failure; rerun the job"
-              exit 1
-            fi
-            shards="$(jq --arg v "v${version}" -c '
-              [ .[].data.repository.releases.nodes[] | select(.isDraft | not) | .tagName | select(. == $v or startswith($v + "-")) ] as $all
-              | ([ $all[] | select(startswith($v + "-")) ]) as $suffixed
-              # A multi-line sharded release ALSO carries the bare v<ver>
-              # aggregate-index release (channel-4, added by the aggregate
-              # step above). That object is index-only (no .manifest.json
-              # shards) and must never be fed to the per-shard renderer;
-              # when suffixed shard tags exist, they are the shard set.
-              | (if ($suffixed | length) > 0 then $suffixed else [ $all[] | select(. == $v) ] end) as $tags
-              | ["windows", "linux-gnu", "linux-musl", "macos"] as $platforms
-              | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos)$")?) // null) as $m
-                                | if $m then [($m.line | split(".") | map(tonumber)), ($platforms | index($m.platform))] else [[0], 9] end) } ]
-              | sort_by(.key) | map({release_tag: .tag})' "$releases_json")"
-          fi
-          shard_count="$(echo "${shards:-null}" | jq -r '. // [] | length')"
-          if [ "$shard_count" -le 1 ]; then
-            echo "single-shard publish — v$version already serves its index; nothing to aggregate"
-            exit 0
-          fi
-          work="$RUNNER_TEMP/aggregate-index"
-          rm -rf "$work"; mkdir -p "$work/cards"
-          echo "${shards:-null}" | jq -r '. // [] | .[].release_tag' | while read -r shard_tag; do
-            [ -n "$shard_tag" ] || continue
-            gh release download "$shard_tag" --repo "$GITHUB_REPOSITORY" \
-              --pattern '*.manifest.json' --dir "$work/cards" --clobber
-          done
-          n="$(find "$work/cards" -name '*.manifest.json' | wc -l | tr -d ' ')"
-          [ "$n" -gt 0 ] || { echo "::error::no package shard cards downloaded across the shard tags — refusing to publish an empty aggregate index"; exit 1; }
-          jq -s 'sort_by(.filename)' "$work"/cards/*.manifest.json > "$work/manifest.json"
-          jq -r '.[] | "\(.sha256)  \(.filename)\n\(.image.sha256)  \(.image.filename)"' "$work/manifest.json" > "$work/SHA256SUMS.txt"
-          tag="v$version"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1; then
-            # The recreate below deletes every asset on the object. Only the
-            # aggregate index's own files may live here: a single-line
-            # publish into the bare tag (e.g. a targeted `ruby_filter=<ver>`
-            # macos run on a version whose other legs are sharded) would put
-            # platform assets here, and deleting the release object would
-            # destroy them (measured 2026-12-24: the 0.17.26 macos 4.0.10
-            # assets were lost exactly this way when a registry_only run
-            # rebuilt the aggregate index). Fail closed; move such assets to
-            # a shard tag (`-f release_tag=v<ver>-ruby<line>-<platform>`).
-            foreign="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets \
-              --jq '.assets[].name' | grep -vE '^(manifest\.json|SHA256SUMS\.txt)(\.(asc|pqc\.asc))?$' || true)"
-            if [ -n "$foreign" ]; then
-              echo "::error::refusing to recreate the aggregate-index release $tag — it carries non-index assets:"
-              printf '  %s\n' $foreign
-              echo "::error::move those assets to a shard tag (v<ver>-ruby<line>-<platform>) before re-rendering the aggregate index"
-              exit 1
-            fi
-            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag=false
-            for _ in 1 2 3 4 5 6 7 8 9 10; do
-              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 || break
-              sleep 3
-            done
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json id >/dev/null 2>&1 && {
-              echo "::error::aggregate-index release object for $tag survived the delete"
-              exit 1
-            }
-          fi
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" \
-            --title "Tebako Ruby runtime packages $tag aggregate index" \
-            --notes "Aggregate release index for $tag (tebako#1265). The package bytes, signatures and SBOMs live in the $tag-ruby<line>-<platform> shard releases (spec 36 §6); this object carries only manifest.json + SHA256SUMS.txt (signed) so a prefless default-channel resolution can enumerate versions." \
-            "$work/manifest.json" "$work/SHA256SUMS.txt"
-          TEBAKO_VERSION="$version" bundle exec tebako-release sign
-          echo "published the version-level aggregate index at $tag ($n package entries)"
-
       # The registry mirror (spec 04 §2): rendered from each shard tag's
       # own per-package shards — the write-once per-leg metadata units,
       # ground truth — never from a job's local knowledge. One tebako
@@ -715,11 +608,11 @@ jobs:
             shards="$(jq --arg v "v${version}" -c '
               [ .[].data.repository.releases.nodes[] | select(.isDraft | not) | .tagName | select(. == $v or startswith($v + "-")) ] as $all
               | ([ $all[] | select(startswith($v + "-")) ]) as $suffixed
-              # A multi-line sharded release ALSO carries the bare v<ver>
-              # aggregate-index release (channel-4, added by the aggregate
-              # step above). That object is index-only (no .manifest.json
-              # shards) and must never be fed to the per-shard renderer;
-              # when suffixed shard tags exist, they are the shard set.
+              # Older releases may carry a bare v<ver> aggregate-index
+              # object (channel-4, retired tebako#1322). It is index-only
+              # (no .manifest.json shards) and must never be fed to the
+              # per-shard renderer; when suffixed shard tags exist, they
+              # are the shard set.
               | (if ($suffixed | length) > 0 then $suffixed else [ $all[] | select(. == $v) ] end) as $tags
               | ["windows", "linux-gnu", "linux-musl", "macos"] as $platforms
               | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos)$")?) // null) as $m
