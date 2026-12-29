@@ -322,6 +322,10 @@ RSpec.describe "build-platform reusable workflow" do
     expect(publish.dig("env", "TEBAKO_VERSION")).to eq("${{ needs.compute.outputs.tebako-version }}")
     expect(publish.dig("env", "TEBAKO_RELEASE_SIGNING_ENABLED")).to eq("${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}")
     expect(publish.dig("env", "TEBAKO_RELEASE_SIGNING_KEYID")).to eq("${{ vars.TEBAKO_RELEASE_SIGNING_KEYID }}")
+    # spec 09 §5b: the same PQC arming secret and key primary ride the
+    # publish leg too — the shard declares pqc_signature only when armed.
+    expect(publish.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}")
+    expect(publish.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEYID")).to eq("${{ vars.TEBAKO_PQC_RELEASE_SIGNING_KEYID }}")
     expect(publish.fetch("env")).not_to have_key("FORCE_REBUILD")
     expect(sign.fetch("run")).to include("bundle exec tebako-release sign")
     expect(sign.dig("env", "SIGN_ONLY_STEMS")).to eq(
@@ -329,6 +333,8 @@ RSpec.describe "build-platform reusable workflow" do
       "${{ matrix.ruby.version }}-${{ matrix.env.host_id }}"
     )
     expect(sign.dig("env", "TEBAKO_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}")
+    expect(sign.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEY")).to eq("${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}")
+    expect(sign.dig("env", "TEBAKO_PQC_RELEASE_SIGNING_KEYID")).to eq("${{ vars.TEBAKO_PQC_RELEASE_SIGNING_KEYID }}")
     # The verify gate depends on the publish legs on publish runs.
     expect(jobs.fetch("verify").fetch("needs")).to include("publish")
   end
