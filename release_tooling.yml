@@ -16,4 +16,7 @@
 # v0.5.9: uploader refuses to delete-replace a pre-existing payload asset
 #   whose bytes differ — named conflict, never the 422 delete wedge
 #   (tebako-release#34).
-release_tooling: "v0.5.9"
+# v0.6.0: runtime-bundle OCI publishing (spec 38 §7) — the publish leg pushes
+# the bundle artifact + shard annotation + signature siblings when OCI_REPO is set
+# (tamatebako/tebako-release#37, tebako#1354).
+release_tooling: "v0.6.0"
