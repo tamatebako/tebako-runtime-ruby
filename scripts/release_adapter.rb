@@ -96,7 +96,14 @@ class RubyReleaseAdapter < TebakoRelease::Adapter
   # co-publish shape their tags already serve: old loaders keep taking
   # the bundle, and every era's shards stay truthful.
   def bundle_publish?
-    Gem::Version.new(ENV.fetch("TEBAKO_VERSION")) < Gem::Version.new("0.17.0")
+    oci_publish? || Gem::Version.new(ENV.fetch("TEBAKO_VERSION")) < Gem::Version.new("0.17.0")
+  end
+
+  # Spec 38 §7: an OCI-published line rides the bundle-era shape (the
+  # OCI runtime lane is bundle-only and the line-shard escape hatch is
+  # retired there); unset OCI_REPO keeps the era's shape unchanged.
+  def oci_publish?
+    !ENV.fetch("OCI_REPO", "").strip.empty?
   end
 
   # Spec 36 §3's co-publish shape: the per-file assets (bare exe, bare

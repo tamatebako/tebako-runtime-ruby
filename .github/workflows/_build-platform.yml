@@ -2309,6 +2309,7 @@ jobs:
     # reusable workflow never elevates past the caller's grant).
     permissions:
       contents: write
+      packages: write
       attestations: write
       id-token: write
     runs-on: ubuntu-24.04
@@ -2389,6 +2390,26 @@ jobs:
           ruby-version: '4.0'
           bundler-cache: true
 
+      # Spec 38 §6 tier-3 credential: static docker-config auths for the
+      # GHCR destination, minted from the job's own token when OCI_REPO
+      # names ghcr.io (dormant while the variable is unset).
+      - name: Stage the OCI registry credential (spec 38 §6)
+        if: ${{ vars.OCI_REPO != '' }}
+        shell: bash
+        env:
+          OCI_REPO: ${{ vars.OCI_REPO }}
+          GHCR_ACTOR: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          host="${OCI_REPO#tfs+oci://}"; host="${host%%/*}"
+          [ "$host" = "ghcr.io" ] || { echo "OCI_REPO host $host: using the runner's docker config as-is"; exit 0; }
+          mkdir -p "$HOME/.docker"
+          printf '{"auths":{"%s":{"auth":"%s"}}}\n' \
+            "$host" "$(printf '%s' "$GHCR_ACTOR:$GHCR_TOKEN" | base64 | tr -d '\n')" \
+            > "$HOME/.docker/config.json"
+          chmod 600 "$HOME/.docker/config.json"
+
       - name: Publish the leg's runtime package (spec 13 §2a)
         shell: bash
         env:
@@ -2399,6 +2420,9 @@ jobs:
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
           TEBAKO_RELEASE_SIGNING_KEYID: ${{ vars.TEBAKO_RELEASE_SIGNING_KEYID }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
+          # Spec 38 §7: unset = dormant (the publish is byte-for-byte
+          # today's); set = the leg also pushes its runtime bundle to OCI.
+          OCI_REPO: ${{ vars.OCI_REPO }}
         run: |
           set -euo pipefail
           # The boot smoke / windows diagnostics materialize PE-named ruby
@@ -2418,12 +2442,14 @@ jobs:
           GH_TOKEN: ${{ steps.fleet.outputs.token }}
           TEBAKO_VERSION: ${{ needs.compute.outputs.tebako-version }}
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
+          TEBAKO_RELEASE_SIGNING_KEYID: ${{ vars.TEBAKO_RELEASE_SIGNING_KEYID }}
           TEBAKO_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_RELEASE_SIGNING_KEY }}
           # spec 09 §5b's dual-signature arm: candidate 2 (composite
           # ML-DSA). The gem arms it only when this is set; unset = classical.
           TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
           SIGN_ONLY_STEMS: tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
+          OCI_REPO: ${{ vars.OCI_REPO }}
         run: |
           set -euo pipefail
           # An empty override is no override: the gem derives v<VERSION>.
@@ -2489,6 +2515,7 @@ jobs:
           EXPECTED_RUBY_MATRIX: ${{ needs.compute.outputs.ruby-matrix }}
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
+          OCI_REPO: ${{ vars.OCI_REPO }}
         run: |
           set -euo pipefail
           # An empty override is no override: the gem derives v<VERSION>.
