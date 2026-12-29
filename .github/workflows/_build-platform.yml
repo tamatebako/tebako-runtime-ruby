@@ -2419,6 +2419,14 @@ jobs:
           EXPECTED_RUBY_MATRIX: '[${{ toJSON(matrix.ruby) }}]'
           TEBAKO_RELEASE_SIGNING_ENABLED: ${{ vars.TEBAKO_RELEASE_SIGNING_ENABLED }}
           TEBAKO_RELEASE_SIGNING_KEYID: ${{ vars.TEBAKO_RELEASE_SIGNING_KEYID }}
+          # spec 09 §5b: the PQC arm's arming secret — non-empty, the
+          # shard declares pqc_signature beside every signature block;
+          # the sign pass (armed by the same secret) fulfills it.
+          TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
+          # The dual-signature transition's own key primary (spec 09 §5b);
+          # empty-unset falls back to TEBAKO_RELEASE_SIGNING_KEYID (the
+          # same-primary rule for a dual-mode key).
+          TEBAKO_PQC_RELEASE_SIGNING_KEYID: ${{ vars.TEBAKO_PQC_RELEASE_SIGNING_KEYID }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
           # Spec 38 §7: unset = dormant (the publish is byte-for-byte
           # today's); set = the leg also pushes its runtime bundle to OCI.
@@ -2447,6 +2455,7 @@ jobs:
           # spec 09 §5b's dual-signature arm: candidate 2 (composite
           # ML-DSA). The gem arms it only when this is set; unset = classical.
           TEBAKO_PQC_RELEASE_SIGNING_KEY: ${{ secrets.TEBAKO_PQC_RELEASE_SIGNING_KEY }}
+          TEBAKO_PQC_RELEASE_SIGNING_KEYID: ${{ vars.TEBAKO_PQC_RELEASE_SIGNING_KEYID }}
           SIGN_ONLY_STEMS: tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}
           TEBAKO_RELEASE_TAG: ${{ inputs.release_tag }}
           OCI_REPO: ${{ vars.OCI_REPO }}
