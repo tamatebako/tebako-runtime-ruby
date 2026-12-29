@@ -35,4 +35,10 @@ module TebakoRuntimeBuilder
 
     attr_accessor :error_code
   end
+
+  # A fetch answered "absent" (HTTP 404, or a missing file in a local
+  # mirror): the legacy-fallback signal the sidecar readers key on (a
+  # pre-sidecar release carries no `<asset>.sha256` sidecar, invariant 7),
+  # never a transient failure to retry.
+  class NotFoundError < Error; end
 end

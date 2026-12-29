@@ -31,7 +31,8 @@
 #       one ruby on one platform     (ruby_filter=<version>, platform=<one>)
 #     plus the era baseline (ruby_filter=catalog, platform=all).
 #   repository_dispatch "tebako release": a new tamatebako/ruby source pin
-#     landed — compute_matrix.rb diffs the two pins' SHA256SUMS and only
+#     landed — compute_matrix.rb diffs the two pins' published asset
+#     indexes (release listing digests / per-asset .sha256 sidecars) and only
 #     the versions whose tarballs moved rebuild (a 4.0-only source release
 #     rebuilds 4.0.x), on every platform, and publishes.
 #

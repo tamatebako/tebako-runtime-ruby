@@ -208,7 +208,8 @@ watches the class boundary. It runs on a macos runner of the leg's arch
 with:
 
 - **the subject** — bigdecimal.c from the factory's own pinned roll
-  (sha256-verified against the source release's SHA256SUMS), configured
+  (sha256-verified against the tarball's own `.sha256` sidecar; legacy
+  SHA256SUMS for a pre-sidecar release), configured
   with the factory's triplet + `-mcpu` pin flowed from the builder
   model, the tree pinned by the factory's own `apply_codegen_pins!`
   entry point and the flags read back out of the pinned extconf.rb —

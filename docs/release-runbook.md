@@ -73,7 +73,7 @@ How a runtime release ships under the multi-staged hierarchy. Written after the
 
 tamatebako/ruby publishes `tfs-ruby-*-src` → `bump-source-pin.yml` opens the pin
 PR → a human merges → the push that moves `DEFAULT_RELEASE` rebuilds **exactly
-the versions whose tarballs moved** (the two pins' SHA256SUMS decide), on every
+the versions whose tarballs moved** (the two pins' published asset indexes decide), on every
 platform. No manual dispatch is needed; the `repository_dispatch 'tebako
 release'` route exists for back-compat only.
 

@@ -34,7 +34,7 @@ require "yaml"
 module TebakoRuntimeBuilder
   # End-to-end runtime package build (tools/build_runtime):
   # fetch the pre-patched ruby source (SHA256-verified against the
-  # tamatebako/ruby release SHA256SUMS), run the CMake project in build/,
+  # tamatebako/ruby release's published .sha256 sidecar), run the CMake project in build/,
   # then relink and strip the runtime binary to the output path.
   class Builder # rubocop:disable Metrics/ClassLength
     def initialize(repo_root:, ruby_version:, tebako_version:, prefix:, output:, # rubocop:disable Metrics/ParameterLists,Metrics/MethodLength

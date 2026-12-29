@@ -45,7 +45,7 @@ module TebakoRuntimeBuilder
   # emitter sticks to the locked capability truth tables and digest shapes
   # exactly. identity.digest follows the spec 03 §7 fixed-point rule:
   # blob_sha256 is zeroed inside the image (the real digest lives one tier
-  # out — SHA256SUMS/the store sidecar), tree_hash is the zero placeholder
+  # out — the .sha256 sidecar / the store sidecar), tree_hash is the zero placeholder
   # until the CAS lands (the openjdk-feedstock precedent).
   class ImageManifest
     # In-image location the driver reads (tpkg::PAYLOAD_MANIFEST_PATH).

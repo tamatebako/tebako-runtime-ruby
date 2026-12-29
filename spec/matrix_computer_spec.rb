@@ -8,8 +8,8 @@ require "tempfile"
 $LOAD_PATH.unshift(File.expand_path("../scripts", __dir__))
 require "compute_matrix"
 
-# The fetcher seam (one per pinned release — the pin owns its SHA256SUMS);
-# a spec moves a version's tarball by overriding its pin's sums.
+# The fetcher seam (one per pinned release — the pin owns its published
+# asset index); a spec moves a version's tarball by overriding its pin's sums.
 class FakeFetcher
   def initialize(sums)
     @sums = sums
@@ -75,8 +75,8 @@ RSpec.describe MatrixComputer do
 
   let(:default_sums) { sums_for }
   let(:sums_by_pin) { Hash.new(default_sums) }
-  # One fake fetcher per pinned release (the pin owns its SHA256SUMS);
-  # a spec moves a version's tarball by overriding its pin's sums.
+  # One fake fetcher per pinned release (the pin owns its published asset
+  # index); a spec moves a version's tarball by overriding its pin's sums.
   let(:fetcher_factory) do
     sums = sums_by_pin
     ->(release) { FakeFetcher.new(sums[release]) }

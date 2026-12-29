@@ -78,7 +78,7 @@ jobs:
             echo "### Pin bump dry-run: $current -> $TAG"
             echo ""
             echo "- pin: \`DEFAULT_RELEASE\` in \`$file\` would move \`$current\` -> \`$TAG\`"
-            echo "- vocabulary sync (published SHA256SUMS indexes of both releases):"
+            echo "- vocabulary sync (published indexes of both releases — asset listing + .sha256 sidecars):"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           ruby tools/sync_matrix_vocabulary.rb "$current" "$TAG" --dry-run | tee -a "$GITHUB_STEP_SUMMARY"
@@ -121,8 +121,9 @@ jobs:
       # catalog/full/tidy coordinator dispatch silently misses the new
       # ruby (the 4.0.7 gap: #182 landed the source, the vocabulary still
       # stopped at 4.0.6). The tool reads each tag's PUBLISHED index (the
-      # release's SHA256SUMS asset — releases are the interface, never the
-      # repository tree) and runs in DELTA mode: only versions the bump
+      # release asset listing + per-asset .sha256 sidecars; legacy
+      # SHA256SUMS for pre-sidecar releases — releases are the interface,
+      # never the repository tree) and runs in DELTA mode: only versions the bump
       # newly offers are admitted -- backfills the factory deliberately
       # skipped stay skipped.
       - name: Setup Ruby

@@ -33,11 +33,13 @@
 #   tools/sync_matrix_vocabulary.rb OLD_REF NEW_REF [--dry-run]
 #
 # Each ref names a tamatebako/ruby SOURCE RELEASE tag (v0.2.38 & co) — the
-# tool reads the release's PUBLISHED index (its SHA256SUMS asset, the same
-# artifact the builder's SourceFetcher verifies downloads against), never
-# the repository tree: releases are the interface. A ref that names an
-# existing local file reads that file as a SHA256SUMS instead (local
-# forensics and the spec suite).
+# tool reads the release's PUBLISHED index (the release asset listing and
+# each asset's write-once `.sha256` sidecar — the same model the builder's
+# SourceFetcher reads; a pre-sidecar release's legacy SHA256SUMS is the
+# fallback, invariant 7), never the repository tree: releases are the
+# interface. A ref that names an existing local file reads that file as a
+# legacy SHA256SUMS; a local directory reads its `*.sha256` sidecars (else
+# its SHA256SUMS) — local forensics and the spec suite.
 #
 # DELTA MODE: only versions present in NEW but absent in OLD are admitted.
 # The source release ships every ruby the factory can roll (37+ lines,
@@ -58,8 +60,8 @@
 require "json"
 require "tmpdir"
 
-# The SourceFetcher model (build/lib) owns the release's SHA256SUMS reads —
-# the published index this tool consumes. Never re-derived here.
+# The SourceFetcher model (build/lib) owns the release's published-index
+# reads — the index this tool consumes. Never re-derived here.
 $LOAD_PATH.unshift(File.expand_path("../build/lib", __dir__))
 require "tebako_runtime_builder"
 
@@ -68,8 +70,8 @@ require "tebako_runtime_builder"
 # file header. Injectable fetcher/stdout for the spec suite.
 class VocabularySync
   # A release's published version set is the unsuffixed linux-gnu source
-  # asset names in its SHA256SUMS (every onboarded version ships the base
-  # scenario; scenario-suffixed assets name no new versions).
+  # asset names in its published index (every onboarded version ships the
+  # base scenario; scenario-suffixed assets name no new versions).
   VERSION_ASSET = /\Atfs-ruby-(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)-src\.tar\.gz\z/
   MATRIX = File.expand_path("../.github/matrix.json", __dir__).freeze
   SUMS_LINE = /\A([0-9a-f]{64})\s+\*?(\S+)\z/i
@@ -80,8 +82,8 @@ class VocabularySync
     @stdout = stdout
   end
 
-  # The published version set of a release tag (or a local SHA256SUMS file),
-  # sorted oldest first.
+  # The published version set of a release tag (or a local index file /
+  # sidecar directory), sorted oldest first.
   def versions_for(ref)
     names = sums_for(ref).keys
     names.filter_map { |name| name.match(VERSION_ASSET)&.[](1) }
@@ -167,8 +169,10 @@ class VocabularySync
     version.split(".").first(2).join(".")
   end
 
-  # {asset_name => sha256} for the ref: the release's published SHA256SUMS
-  # through the owning model, or the local file read verbatim.
+  # {asset_name => sha256} for the ref: the release's published index
+  # through the owning model — a local legacy SHA256SUMS file read
+  # verbatim, a local directory read as a mirror (its per-asset sidecars,
+  # else its SHA256SUMS), or a release tag.
   def sums_for(ref)
     return parse_sums(File.read(ref)) if File.file?(ref)
 
@@ -184,8 +188,14 @@ class VocabularySync
     end
   end
 
-  def default_fetcher(release)
-    TebakoRuntimeBuilder::SourceFetcher.new(cache_dir: Dir.mktmpdir("tfs-sums-"), release: release)
+  def default_fetcher(ref)
+    args = { cache_dir: Dir.mktmpdir("tfs-sums-") }
+    if File.directory?(ref)
+      args[:mirror] = "file://#{File.expand_path(ref)}"
+    else
+      args[:release] = ref
+    end
+    TebakoRuntimeBuilder::SourceFetcher.new(**args)
   end
 end
 

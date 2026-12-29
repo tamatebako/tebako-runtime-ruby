@@ -29,7 +29,8 @@
 #
 # Build tooling that produces tebako runtime packages from the PRE-PATCHED
 # ruby source published by tamatebako/ruby (tfs-ruby-<version>-src.tar.gz
-# release assets, verified against the release SHA256SUMS). It replaces the
+# release assets, each verified against its own `.sha256` sidecar; a
+# pre-sidecar release's legacy SHA256SUMS is the fallback). It replaces the
 # gem's 'tebako press -m runtime' build path: the gem's patch layer is not
 # carried here -- the source tree arrives patched -- while the consumer-side
 # steps the patched tree expects (the @TEBAKO_MLIBS@ / config.status MAINLIBS
@@ -47,6 +48,7 @@ module TebakoRuntimeBuilder
   autoload :Contract,       File.expand_path("tebako_runtime_builder/contract", __dir__)
   autoload :Entrypoints,    File.expand_path("tebako_runtime_builder/entrypoints", __dir__)
   autoload :Error,          File.expand_path("tebako_runtime_builder/error", __dir__)
+  autoload :NotFoundError,  File.expand_path("tebako_runtime_builder/error", __dir__)
   autoload :ImageBuilder,   File.expand_path("tebako_runtime_builder/image_builder", __dir__)
   autoload :ImageManifest,  File.expand_path("tebako_runtime_builder/image_manifest", __dir__)
   autoload :ImagePackager,  File.expand_path("tebako_runtime_builder/image_packager", __dir__)
