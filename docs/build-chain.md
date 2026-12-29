@@ -49,7 +49,8 @@ call it; it is never dispatched directly. Stages:
 - A source-pin move (`DEFAULT_RELEASE` in
   `build/lib/tebako_runtime_builder/source_fetcher.rb`) rebuilds exactly
   the versions whose tarballs moved **in the scenarios this platform
-  consumes** (per-scenario SHA256SUMS diff; macos consumes the linux-gnu
+  consumes** (per-scenario source-index diff — the release listing's
+  per-asset digests / .sha256 sidecars; macos consumes the linux-gnu
   scenario). An msys-only source change runs windows legs only.
 - A version `defer`red for a platform in `matrix.json` is never
   scheduled, never expected, never promised there — dropped at the
@@ -61,7 +62,7 @@ Four independent caches, each keyed on what it actually contains:
 
 | Cache | Key | Contents |
 |-------|-----|----------|
-| roll cache | `spec22-src-roll-v2-<platform>-<hash(rolled inputs)>` | the rolled source tarballs + SHA256SUMS |
+| roll cache | `spec22-src-roll-v2-<platform>-<hash(rolled inputs)>` | the rolled source tarballs + each tarball's `.sha256` sidecar |
 | build prefix | `tebako-runtime-<os>-<arch>-<version>-<tebako-ver>-<src_sha256>-v<CACHE_VER>[-wsdrive-<letter>]` | the whole `.build` prefix |
 | staged link unit | `link-unit-staged-v1-<os>-<arch>-<tebako-sha>-<dwarfs-sha>-<hash(ci/link-unit*.sh)>` | the fully staged link unit (compile skipped on hit) |
 | published link unit | release-pin download (no cache scope) | the native closure per triplet — the terminal state |
@@ -81,8 +82,10 @@ the scope-free terminal state (see the scope law below).
 
 The load-bearing build-prefix component is `src_sha256`: the sha256 of
 the source tarball THIS platform consumes for that ruby version. It is
-read from the pinned release's SHA256SUMS (normal path) or from the
-roll's own SHA256SUMS (chain gate, via `TEBAKO_SRC_MIRROR`). The build
+read from the pinned release's published asset index — the release
+listing's per-asset digests (normal path) or the roll's own per-asset
+`.sha256` sidecars (chain gate, via `TEBAKO_SRC_MIRROR`), with the legacy
+`SHA256SUMS` fallback for a pre-sidecar release/mirror. The build
 prefix cache is `save-always: true` — a red leg must never poison the
 next one.
 
@@ -148,7 +151,8 @@ starvation this design exists to prevent.
   non-deterministic roll bytes — `CACHE_VER` is the manual escape hatch
   for a build-recipe shape change under an UNCHANGED source tarball,
   nothing else.
-- Never hand-edit a SHA256SUMS file. It is generated, always.
+- Never hand-edit a `.sha256` sidecar (or a legacy SHA256SUMS file). It is
+  generated, always.
 - Never add timestamps, absolute paths, or host identifiers to anything
   `tools/apply` writes into the rolled tree — the tree is content, and
   content is the cache key.

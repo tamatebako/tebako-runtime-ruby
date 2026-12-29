@@ -262,7 +262,18 @@ jobs:
               echo "rolled $asset"
             done
           done
-          ( cd "$out" && sha256sum *.tar.gz > SHA256SUMS )
+
+      # The roll's checksum index is per-asset: each tarball beside its own
+      # write-once `<asset>.sha256` sidecar (the SourceFetcher contract).
+      # Unconditional because the roll cache keys on the rolled INPUTS,
+      # never the roll's output layout — a cache hit may restore a
+      # pre-sidecar roll.
+      - name: Write the per-asset sidecars
+        run: |
+          set -euo pipefail
+          out="$PWD/.build/spec22-roll/dist"
+          [ -d "$out" ] || { echo "::error::the source roll directory is missing: $out"; exit 1; }
+          ( cd "$out" && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done )
 
       - name: Upload the roll
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -399,7 +410,9 @@ jobs:
       # The tamatebako/ruby source release pin the runtimes build from,
       # echoed for traceability. The build job's .build cache keys on each
       # version's OWN tarball sha256 (src_sha256, emitted into the ruby
-      # matrix by compute_matrix.rb from the pinned release's SHA256SUMS):
+      # matrix by compute_matrix.rb from the pinned release's published
+      # asset index — the release listing's per-asset digests, or the
+      # per-asset `.sha256` sidecars / legacy SHA256SUMS of a mirror):
       # a per-line source change re-spends only that line's legs.
       - name: Get tamatebako/ruby source pin
         id: get-source-pin
@@ -463,9 +476,10 @@ jobs:
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
 
       # CHAIN GATE: the matrix's per-version src_sha256 cache keys must
-      # come from the roll-source job's SHA256SUMS (the draft chain's
-      # bytes), never the published pin's — a key computed from the
-      # published sha would restore prefixes built from the WRONG source.
+      # come from the roll-source job's per-asset `.sha256` sidecars (the
+      # draft chain's bytes), never the published pin's — a key computed
+      # from the published sha would restore prefixes built from the
+      # WRONG source.
       # compute_matrix.rb reads TEBAKO_SRC_MIRROR for the CURRENT pin only;
       # previous-pin diff reads stay on the published release.
       - name: Download the chain-gated source roll
@@ -961,7 +975,7 @@ jobs:
       # holds both the ruby-independent deps and the ruby-specific build
       # trees. The key carries the version's OWN source tarball sha256
       # (src_sha256, emitted into the ruby matrix from the pinned
-      # tamatebako/ruby release's SHA256SUMS): the sha moves only when that
+      # tamatebako/ruby release's published asset index): the sha moves only when that
       # version's patched source moved, so a per-line patch change or a pin
       # bump re-spends only the affected versions' legs, never the whole
       # matrix (fault isolation). A prefix restored under the same key was
@@ -1066,10 +1080,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s .build/spec22-src-roll/SHA256SUMS || { echo "::error::the source roll carries no SHA256SUMS"; exit 1; }
           compgen -G ".build/spec22-src-roll/tfs-ruby-${{ matrix.ruby.version }}-src*.tar.gz" > /dev/null || {
             echo "::error::the source roll carries no tarball for ruby ${{ matrix.ruby.version }} (${{ inputs.platform }} scenario)"; exit 1; }
-          echo "chain artifacts OK: $(grep -c 'tar.gz' .build/spec22-src-roll/SHA256SUMS) rolled tarballs"
+          for tarball in .build/spec22-src-roll/*.tar.gz; do
+            [ -f "$tarball.sha256" ] || { echo "::error::the source roll's $(basename "$tarball") carries no .sha256 sidecar"; exit 1; }
+          done
+          echo "chain artifacts OK: $(ls .build/spec22-src-roll/*.tar.gz | wc -l) rolled tarballs with sidecars"
 
       - name: Build runtime using ci container
         if: matrix.env.container != null

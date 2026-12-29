@@ -28,7 +28,8 @@
 
 # Build a tebako runtime package from the pre-patched ruby source published
 # by tamatebako/ruby (tfs-ruby-<version>-src.tar.gz, SHA256-verified against
-# the release SHA256SUMS). Replaces the gem's 'tebako press -m runtime'.
+# the asset's own `.sha256` sidecar; legacy SHA256SUMS for a pre-sidecar
+# release). Replaces the gem's 'tebako press -m runtime'.
 #
 # Usage:
 #   tools/build_runtime --ruby 3.3.7 [--output PATH] [--prefix DIR]

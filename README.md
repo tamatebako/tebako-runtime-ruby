@@ -16,8 +16,9 @@ compile anything. That someone is this repository.
 - **Pre-patched Ruby source releases** from
   [tamatebako/ruby](https://github.com/tamatebako/ruby): one
   `tfs-ruby-<version>-src.tar.gz` asset per supported Ruby version (plus
-  per-platform scenario variants), verified against the release's
-  `SHA256SUMS`. The pin lives in
+  per-platform scenario variants), each beside its own write-once
+  `<asset>.sha256` sidecar (the trust anchor; a pre-sidecar release's
+  legacy `SHA256SUMS` is the fallback). The pin lives in
   `build/lib/tebako_runtime_builder/source_fetcher.rb`
   (`DEFAULT_RELEASE`); a dispatch from the source factory bumps it by
   pull request, and the same pull request extends the build vocabulary

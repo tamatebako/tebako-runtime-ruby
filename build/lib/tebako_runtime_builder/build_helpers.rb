@@ -53,14 +53,21 @@ module TebakoRuntimeBuilder
       # fetch class), never an empty list (an empty list would silently
       # gate a leg that should run).
       def release_asset_names(repo, release, token: nil)
-        response = release_api_get(repo, release, token: token)
-        unless response.is_a?(Net::HTTPSuccess)
-          raise TebakoRuntimeBuilder::Error.new(
-            "#{response.code} #{response.message} reading #{repo} #{release} assets from the release API", 122
-          )
-        end
+        release_assets(repo, release, token: token).map { |asset| asset.fetch("name") }
+      end
 
-        JSON.parse(response.body).fetch("assets", []).map { |asset| asset.fetch("name") }
+      # The GitHub release API's per-asset digest map for a tag:
+      # { asset_name => "<sha256 hex>" or nil }. The digest field is the
+      # listing convenience (a release's asset index without a monolith);
+      # the published `<asset>.sha256` sidecars remain the verification
+      # anchor. A digest-less asset maps to nil (the caller falls back to
+      # its sidecar). Same failure contract as release_asset_names.
+      def release_asset_digests(repo, release, token: nil)
+        release_assets(repo, release, token: token).each_with_object({}) do |asset, acc|
+          digest = asset["digest"].to_s
+          acc[asset.fetch("name")] =
+            digest.start_with?("sha256:") ? digest.delete_prefix("sha256:") : nil
+        end
       end
 
       def run_with_capture(args, env: {}, chdir: nil)
@@ -148,6 +155,17 @@ module TebakoRuntimeBuilder
       end
 
       private
+
+      def release_assets(repo, release, token: nil)
+        response = release_api_get(repo, release, token: token)
+        unless response.is_a?(Net::HTTPSuccess)
+          raise TebakoRuntimeBuilder::Error.new(
+            "#{response.code} #{response.message} reading #{repo} #{release} assets from the release API", 122
+          )
+        end
+
+        JSON.parse(response.body).fetch("assets", [])
+      end
 
       def release_api_get(repo, release, token: nil)
         uri = URI.parse("https://api.github.com/repos/#{repo}/releases/tags/#{release}")

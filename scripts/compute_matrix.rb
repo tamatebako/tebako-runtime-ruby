@@ -32,8 +32,9 @@ require "yaml"
 require "tmpdir"
 
 # The Platform/SourceFetcher model (build/lib) — the source release pin
-# (SourceFetcher::DEFAULT_RELEASE) and the SHA256SUMS reads are owned
-# there, never re-derived here.
+# (SourceFetcher::DEFAULT_RELEASE) and the published-index reads (the
+# release asset listing / per-asset .sha256 sidecars) are owned there,
+# never re-derived here.
 $LOAD_PATH.unshift(File.expand_path("../build/lib", __dir__))
 require "tebako_runtime_builder"
 
@@ -55,14 +56,15 @@ require "tebako_runtime_builder"
 #     A diff that moves the source pin (PIN_FILE) rebuilds exactly the
 #     versions whose tarballs moved IN THE SCENARIOS THIS PLATFORM
 #     CONSUMES — an msys-only source re-roll runs windows legs only,
-#     a POSIX-only one leaves windows idle (the per-scenario SHA256SUMS
+#     a POSIX-only one leaves windows idle (the per-scenario asset-index
 #     diff; macos consumes the linux-gnu scenario). The pin lands by
 #     merge, so the repository_dispatch path below is a compat route,
 #     never required.
 #   repository_dispatch ("tebako release" — a new source release pin):
-#     the pinned release's SHA256SUMS is diffed against the PREVIOUS
-#     pin's — only versions whose tarball sha moved are affected, and
-#     only on the platforms whose scenario moved.
+#     the pinned release's published asset index (per-asset digests from
+#     the release listing / the per-asset .sha256 sidecars) is diffed
+#     against the PREVIOUS pin's — only versions whose tarball sha moved
+#     are affected, and only on the platforms whose scenario moved.
 #   workflow_dispatch — the explicit filters (the three first-class
 #     shapes: one version everywhere, one platform all versions, one
 #     version on one platform), never the diff.
@@ -147,7 +149,7 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   end
 
   # The production fetcher seam: one SourceFetcher per pinned release (the
-  # pin owns its SHA256SUMS). release nil = the repo's current pin.
+  # pin owns its published asset index). release nil = the repo's current pin.
   # TEBAKO_SRC_MIRROR redirects ONLY the current pin's reads (the spec-22
   # chain gate: the matrix's src_sha256 keys come from the workflow's own
   # source roll). Previous-pin diff reads keep the published release URL —
@@ -439,7 +441,7 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   # scenario asset participates (an msys-only re-roll is visible to the
   # windows planner, invisible to the POSIX ones).
   def sha_sums(pin)
-    @fetcher_factory.call(pin).sha256sums.each_with_object({}) do |(name, sha), acc|
+    fetcher_for(pin).sha256sums.each_with_object({}) do |(name, sha), acc|
       m = name.match(ASSET_SCENARIO)
       acc[[m[1], m[2] || "linux-gnu"]] = sha if m
     end
@@ -473,8 +475,16 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     TebakoRuntimeBuilder::Platform.new(ostype)
   end
 
+  # One fetcher per pinned release, memoized: a matrix computation reads
+  # each release's published index once (the release-listing read is an
+  # authenticated API call).
+  def fetcher_for(pin)
+    @fetchers ||= {}
+    @fetchers[pin] ||= @fetcher_factory.call(pin)
+  end
+
   def source_fetcher
-    @source_fetcher ||= @fetcher_factory.call(nil)
+    fetcher_for(nil)
   end
 
   def event_shas
@@ -599,7 +609,7 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
 
   # The pinned release's published asset names — memoized per computation,
   # read only when the gate needs them. An unreadable release is a
-  # config-class failure (the same discipline as an unreadable SHA256SUMS),
+  # config-class failure (the same discipline as an unreadable source index),
   # never an empty list.
   def tebako_release_assets
     return @tebako_release_assets if @tebako_release_assets

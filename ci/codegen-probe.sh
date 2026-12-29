@@ -40,7 +40,8 @@
 # Fidelity (what makes the measurement about the LEG's compile, not some
 # other TU): the source is the factory's own pinned roll
 # (SourceFetcher::DEFAULT_RELEASE flowed from build/lib, sha256-verified
-# against the release's SHA256SUMS — the same bytes the legs build);
+# against the asset's own `<asset>.sha256` sidecar — legacy SHA256SUMS for
+# a pre-sidecar release — the same bytes the legs build);
 # config.h is the roll's own ./configure output with the factory's
 # triplet + cflags (Platform::CONFIGURE_TRIPLETS / CONFIGURE_CPU_PINS
 # flowed through the builder model, contract.yml's floor via
@@ -122,12 +123,22 @@ say "== flowed factory values: roll=$roll triplet=$triplet cpu_pin='${cpu_pin}'"
 
 # --- the pinned roll, sha256-verified (the legs' own source bytes) -------
 cd "$work"
-gh release download "$roll" --repo tamatebako/ruby \
-  --pattern "tfs-ruby-${RUBY_VERSION}-src.tar.gz" --pattern "SHA256SUMS" --clobber
-expected=$(awk -v f="tfs-ruby-${RUBY_VERSION}-src.tar.gz" '$2 == f {print $1}' SHA256SUMS)
-actual=$(shasum -a 256 "tfs-ruby-${RUBY_VERSION}-src.tar.gz" | cut -d' ' -f1)
-[ -n "$expected" ] && [ "$actual" = "$expected" ] ||
-  { echo "::error::the roll's sha256 ($actual) does not match the pinned SHA256SUMS ($expected) — refusing an unverified source"; exit 1; }
+asset="tfs-ruby-${RUBY_VERSION}-src.tar.gz"
+gh release download "$roll" --repo tamatebako/ruby --pattern "$asset" --clobber
+if gh release download "$roll" --repo tamatebako/ruby --pattern "$asset.sha256" --clobber 2>/dev/null; then
+  # The asset's own write-once sidecar is the trust anchor.
+  shasum -a 256 -c "$asset.sha256" ||
+    { echo "::error::the roll's bytes do not match the pinned $asset.sha256 — refusing an unverified source"; exit 1; }
+  actual=$(shasum -a 256 "$asset" | cut -d' ' -f1)
+else
+  # Legacy fallback: a pre-sidecar release publishes only SHA256SUMS
+  # (invariant 7).
+  gh release download "$roll" --repo tamatebako/ruby --pattern "SHA256SUMS" --clobber
+  expected=$(awk -v f="$asset" '$2 == f {print $1}' SHA256SUMS)
+  actual=$(shasum -a 256 "$asset" | cut -d' ' -f1)
+  [ -n "$expected" ] && [ "$actual" = "$expected" ] ||
+    { echo "::error::the roll's sha256 ($actual) does not match the pinned SHA256SUMS ($expected) — refusing an unverified source"; exit 1; }
+fi
 tar xzf "tfs-ruby-${RUBY_VERSION}-src.tar.gz"
 tree="$work/tfs-ruby-${RUBY_VERSION}-src"
 say "== roll tfs-ruby-${RUBY_VERSION}-src.tar.gz sha256 verified ($actual)"

@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "json"
+require "fileutils"
 require "stringio"
 require "tmpdir"
 
@@ -21,8 +22,9 @@ end
 
 # The pin-bump vocabulary sync (tools/sync_matrix_vocabulary.rb): the
 # factory's dispatch vocabulary (matrix.json ruby.catalog/full/tidy) follows
-# the source factory's PUBLISHED release index (the release's SHA256SUMS
-# asset), in delta mode — only versions a bump newly offers are admitted.
+# the source factory's PUBLISHED release index (the release asset listing +
+# per-asset .sha256 sidecars; legacy SHA256SUMS for pre-sidecar releases),
+# in delta mode — only versions a bump newly offers are admitted.
 RSpec.describe VocabularySync do
   def sums_content(versions)
     lines = versions.flat_map do |v|
@@ -37,6 +39,19 @@ RSpec.describe VocabularySync do
   def write_sums(dir, tag, versions)
     path = File.join(dir, "SHA256SUMS-#{tag}")
     File.write(path, sums_content(versions))
+    path
+  end
+
+  # A sidecar-era release mirror: one write-once `<asset>.sha256` per asset.
+  def write_sidecars(dir, tag, versions)
+    path = File.join(dir, "mirror-#{tag}")
+    FileUtils.mkdir_p(path)
+    versions.each do |v|
+      %W[tfs-ruby-#{v}-src.tar.gz tfs-ruby-#{v}-src-linux-musl.tar.gz
+         tfs-ruby-#{v}-src-msys-pass1.tar.gz tfs-ruby-#{v}-src-msys-pass2.tar.gz].each do |asset|
+        File.write(File.join(path, "#{asset}.sha256"), "#{"a" * 64}  #{asset}\n")
+      end
+    end
     path
   end
 
@@ -57,10 +72,26 @@ RSpec.describe VocabularySync do
   end
 
   describe "#versions_for" do
-    it "derives the published version set from a SHA256SUMS file, base assets only" do
+    it "derives the published version set from a legacy SHA256SUMS file, base assets only" do
       Dir.mktmpdir do |dir|
         sums = write_sums(dir, "v0.2.38", %w[3.3.7 3.3.12 4.0.6 4.0.7])
         expect(sync_for("unused").versions_for(sums)).to eq(%w[3.3.7 3.3.12 4.0.6 4.0.7])
+      end
+    end
+
+    it "derives the published version set from a mirror's per-asset .sha256 sidecars" do
+      Dir.mktmpdir do |dir|
+        mirror = write_sidecars(dir, "v0.2.38", %w[3.3.7 3.3.12 4.0.6 4.0.7])
+        expect(sync_for("unused").versions_for(mirror)).to eq(%w[3.3.7 3.3.12 4.0.6 4.0.7])
+      end
+    end
+
+    it "fails named on a malformed sidecar in a mirror" do
+      Dir.mktmpdir do |dir|
+        mirror = write_sidecars(dir, "v0.2.38", %w[3.3.7])
+        File.write(File.join(mirror, "tfs-ruby-3.3.7-src.tar.gz.sha256"), "#{"a" * 64}  other.tar.gz\n")
+        expect { sync_for("unused").versions_for(mirror) }
+          .to raise_error(/cannot read the published index of .*not a trust-anchor sidecar/)
       end
     end
 
@@ -134,6 +165,17 @@ RSpec.describe VocabularySync do
         ruby = JSON.parse(File.read(path)).fetch("ruby")
         expect(ruby["catalog"]).to eq(%w[3.3.3 3.3.12 3.3.4 4.0.6])
         expect(ruby["full"]).to eq(%w[3.3.12 4.0.6])
+      end
+    end
+
+    it "syncs from sidecar directories (the sidecar-era mirror layout)" do
+      with_matrix do |path, dir|
+        old_mirror = write_sidecars(dir, "vA", %w[3.3.3 3.3.12 4.0.6])
+        new_mirror = write_sidecars(dir, "vB", %w[3.3.3 3.3.12 4.0.6 4.0.7])
+        summary = sync_for(path).sync(old_mirror, new_mirror)
+
+        expect(summary).to include("catalog += [4.0.7]")
+        expect(JSON.parse(File.read(path)).fetch("ruby")["full"]).to eq(%w[3.3.12 4.0.7])
       end
     end
 
