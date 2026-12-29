@@ -18,9 +18,11 @@ RSpec.describe RubyReleaseAdapter do
 
   around do |example|
     saved = ENV.fetch("TEBAKO_VERSION", nil)
+    saved_oci = ENV.fetch("OCI_REPO", nil)
     example.run
   ensure
     saved.nil? ? ENV.delete("TEBAKO_VERSION") : ENV["TEBAKO_VERSION"] = saved
+    saved_oci.nil? ? ENV.delete("OCI_REPO") : ENV["OCI_REPO"] = saved_oci
   end
 
   it "declares the language segment when the run publishes a >= 0.17.0 line" do
@@ -36,5 +38,13 @@ RSpec.describe RubyReleaseAdapter do
   it "fails named when the run's version channel is unset (the uploader's own contract)" do
     ENV.delete("TEBAKO_VERSION")
     expect { adapter.lang_name }.to raise_error(KeyError, /TEBAKO_VERSION/)
+  end
+
+  it "rides the bundle-era shape on an OCI-published line (spec 38 §7)" do
+    ENV["TEBAKO_VERSION"] = "0.18.0"
+    ENV.delete("OCI_REPO")
+    expect(adapter.bundle_publish?).to be(false)
+    ENV["OCI_REPO"] = "tfs+oci://ghcr.io/tamatebako/tebako-runtime-ruby"
+    expect(adapter.bundle_publish?).to be(true)
   end
 end
