@@ -21,4 +21,6 @@
 # (tamatebako/tebako-release#37, tebako#1354).
 # v0.6.1: pqc_signature shard declaration on PQC-armed shards + fail-closed
 # signer coverage (tamatebako/tebako-release#39, tebako#1184/#1187).
-release_tooling: "v0.6.1"
+# v0.7.0: keyless OIDC signing mode (TEBAKO_RELEASE_SIGNING_MODE=oidc,
+# spec 09 §11.8; tamatebako/tebako-release#41, tamatebako/tebako#1381).
+release_tooling: "v0.7.0"
