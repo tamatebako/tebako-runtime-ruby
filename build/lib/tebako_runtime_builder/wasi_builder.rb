@@ -120,8 +120,9 @@ module TebakoRuntimeBuilder
       configure
       substitute_mainlibs!
       build_ruby
-      point_rbconfig_at_layout
+      point_rbconfig_at(layout_tree_path)
       install_layout
+      point_rbconfig_at(mount_root(@tarball))
       finalize_module
       deploy_layout_tree
       emit_image_manifest(assets)
@@ -454,14 +455,19 @@ module TebakoRuntimeBuilder
     # which would send 'make install' into /__tfs__ on the HOST (EROFS) —
     # the native BuildPasses.toolchain pass's rewrite: point the generated
     # rbconfig.rb (a build artifact, not the patched source) at the layout
-    # tree, then force verconf.h/loadpath.o to regenerate from it (their
-    # make chain keys on the .rbconfig.time stamp, unchanged here —
-    # mkconfig.rb is NOT re-run). The shipped rbconfig is later scrubbed
-    # back to the mount root by the deploy pass (deploy_rbconfig), the
+    # tree for the install, then force verconf.h/loadpath.o to regenerate
+    # from it (their make chain keys on the .rbconfig.time stamp, unchanged
+    # here — mkconfig.rb is NOT re-run). Like the native finalize pass, the
+    # build-tree rbconfig is flipped BACK to the mount root before the
+    # final link: loadpath.o is compiled from that rbconfig, and a module
+    # linked while it names the layout tree boots with a load path that
+    # exists nowhere at run time (the first ci build: `-e:1:in 'require':
+    # cannot load such file -- json`). The shipped rbconfig is later
+    # scrubbed to the mount root by the deploy pass (deploy_rbconfig), the
     # native shape.
     public
 
-    def point_rbconfig_at_layout # rubocop:disable Metrics/AbcSize,Metrics/MethodLength -- the two rewrites + the rebuild
+    def point_rbconfig_at(prefix) # rubocop:disable Metrics/AbcSize,Metrics/MethodLength -- the two rewrites + the rebuild
       rbconfig = File.join(build_dir, "rbconfig.rb")
       unless File.file?(rbconfig)
         raise TebakoRuntimeBuilder::Error.new("Could not rewrite #{rbconfig} because it does not exist.", 107)
@@ -469,8 +475,8 @@ module TebakoRuntimeBuilder
 
       contents = File.read(rbconfig)
       {
-        'CONFIG["prefix"]' => %(  CONFIG["prefix"] = (TOPDIR || DESTDIR + "#{layout_tree_path}")),
-        'CONFIG["RUBY_EXEC_PREFIX"]' => %(  CONFIG["RUBY_EXEC_PREFIX"] = "#{layout_tree_path}")
+        'CONFIG["prefix"]' => %(  CONFIG["prefix"] = (TOPDIR || DESTDIR + "#{prefix}")),
+        'CONFIG["RUBY_EXEC_PREFIX"]' => %(  CONFIG["RUBY_EXEC_PREFIX"] = "#{prefix}")
       }.each do |key, line|
         replaced = contents.gsub!(/^ *#{Regexp.escape(key)} = .*$/) { line }
         raise TebakoRuntimeBuilder::Error.new("#{rbconfig} carries no #{key} line to rewrite", 130) unless replaced
