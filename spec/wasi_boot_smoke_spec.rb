@@ -93,6 +93,7 @@ RSpec.describe TebakoRuntimeBuilder::WasiBootSmoke, :boot_smoke_wasi do
 
     let(:probe) do
       <<~'RUBY'
+        require "rbconfig"
         require "json"
         require "date"
         require "stringio"
