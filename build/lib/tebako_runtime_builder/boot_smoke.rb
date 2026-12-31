@@ -138,7 +138,7 @@ module TebakoRuntimeBuilder
     # line) and compiles it in by default where rustc >= 1.85 resolves at
     # configure time and the target is macOS/Linux/BSD on x86_64 or arm64
     # (zjit.md's support list — no windows arm): with the ecosystem pin
-    # (1.94.1, ci/prepare-rust-toolchain.sh) every POSIX 4.x leg builds
+    # (1.95.0, ci/prepare-rust-toolchain.sh) every POSIX 4.x leg builds
     # ZJIT — the v0.16.22 exes prove it (the ZJIT word-exact string count
     # is 18-19 on every POSIX 4.0.6 leg against the windows leg's
     # calibrated 0, and the macos-arm64 4.0.6 exe answers

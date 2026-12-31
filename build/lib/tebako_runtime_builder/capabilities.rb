@@ -39,7 +39,7 @@ module TebakoRuntimeBuilder
   # carries no mingw-x64 YJIT arm) and on 3.1's non-x86_64 legs.
   # zjit: the ruby-4 line's second compiler (#147) -- merged upstream in
   # 4.0, compiled in by default where rustc >= 1.85 resolves (the
-  # ecosystem pin 1.94.1 covers it on the container legs; the macos
+  # ecosystem pin 1.95.0 covers it on the container legs; the macos
   # runner image's rustc proves itself on every build) and the target is
   # macOS/Linux/BSD x86_64 or arm64 (upstream zjit.md's support list --
   # no windows arm). Off on windows, off on every ruby < 4.0 leg. Row

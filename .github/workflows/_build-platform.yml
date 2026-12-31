@@ -702,7 +702,7 @@ jobs:
           done
           compgen -G "$unit/closure/*.a" > /dev/null || { echo "::error::restored staged unit carries no closure/*.a — bump the link-unit-staged key prefix and re-run"; exit 1; }
           echo "restored staged link unit OK: $(find "$unit/closure" -name '*.a' | wc -l) closure archives"
-      - uses: dtolnay/rust-toolchain@e43eeffd51aefeea929f4ea14e09fd077153e788 # 1.94.1
+      - uses: dtolnay/rust-toolchain@79536f047a033aa558f358128a1e991ee36b3583 # 1.95.0
         if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os == 'macos'
         with:
           # The ecosystem pin, FLOWED from compute (the build legs' in-leg
@@ -810,7 +810,7 @@ jobs:
           # package set the closure linked against.
           echo "== msys2 package manifest (toolchain provenance):"
           pacman -Q
-      - uses: dtolnay/rust-toolchain@e43eeffd51aefeea929f4ea14e09fd077153e788 # 1.94.1
+      - uses: dtolnay/rust-toolchain@79536f047a033aa558f358128a1e991ee36b3583 # 1.95.0
         if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os == 'windows' && matrix.env.arch == 'x86_64'
         with:
           targets: x86_64-pc-windows-gnu

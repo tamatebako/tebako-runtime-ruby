@@ -41,7 +41,7 @@ set -eu
 
 # Pins (owner: tebako-rs .github/workflows/release.yml + ci.yml; the factory
 # windows leg mirrors the same vcpkg commit — keep all copies in step).
-RUST_VERSION="1.94.1"
+RUST_VERSION="1.95.0"
 VCPKG_COMMIT="f14401ca0f2754347c3864da7488a9b955b4e47a"
 # Kitware cmake for the gnu floor container: ubuntu 20.04's apt cmake is
 # 3.16, dwarfs-t needs >= 3.24 (TEBAKO_BUILD) — provision, never guess.
