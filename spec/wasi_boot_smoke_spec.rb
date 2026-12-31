@@ -116,7 +116,9 @@ RSpec.describe TebakoRuntimeBuilder::WasiBootSmoke, :boot_smoke_wasi do
       expect(status.success?).to be(true), "the wasi pair did not boot:\n#{out}\n#{err}"
       fields = out.lines.filter_map { |line| line.strip.split("=", 2) if line.include?("=") }.to_h
       expect(fields["RUBY_VERSION"]).to eq(artifact_ruby_version)
-      expect(fields["RUBY_PLATFORM"]).to eq("wasm32-wasi")
+      # Ruby's own platform string on the wasi target is wasm32-wasip1 (the
+      # ABI facet the runtime manifest spells is wasm32-wasi, spec 03 §3).
+      expect(fields["RUBY_PLATFORM"]).to eq("wasm32-wasip1")
     end
 
     it "resolves stdlib requires through the mounted env image at the runtime root" do
