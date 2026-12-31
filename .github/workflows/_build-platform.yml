@@ -640,7 +640,7 @@ jobs:
           # tebako_fs_dlalias2file, which the W2 dlmap patch links).
           ref: main
       - name: Checkout dwarfs-rs (link-unit sibling path dep)
-        if: steps.published.outputs.hit != 'true'
+        if: steps.published.outputs.hit != 'true' && matrix.env.os != 'wasi'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tamatebako/dwarfs-rs
@@ -680,14 +680,22 @@ jobs:
         shell: bash
         run: |
           echo "tebako=$(git -C tebako-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "dwarfs=$(git -C dwarfs-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # The wasi link unit is the wasm32-wasip1 driver/tfs staticlib
+          # alone — no dwarfs-rs closure (the wasm target is LimniFS-only),
+          # so the checkout above is skipped and its key segment is a
+          # constant.
+          if [ "${{ matrix.env.os }}" = "wasi" ]; then
+            echo "dwarfs=none" >> "$GITHUB_OUTPUT"
+          else
+            echo "dwarfs=$(git -C dwarfs-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
       - name: Cache the staged link unit
         if: steps.published.outputs.hit != 'true'
         id: staged
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/link-unit
-          key: link-unit-staged-v1-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ steps.unit-key.outputs.tebako }}-${{ steps.unit-key.outputs.dwarfs }}-${{ hashFiles('ci/link-unit.sh', 'ci/link-unit-posix.sh') }}
+          key: link-unit-staged-v1-${{ matrix.env.os }}-${{ matrix.env.arch }}-${{ steps.unit-key.outputs.tebako }}-${{ steps.unit-key.outputs.dwarfs }}-${{ hashFiles('ci/link-unit.sh', 'ci/link-unit-posix.sh') }}${{ matrix.env.os == 'wasi' && hashFiles('ci/link-unit-wasi.sh') || '' }}
       # The same completeness contract the build legs assert below — a
       # corrupt restore fails HERE by name, never an hour into a ruby
       # build with a missing-archive error from the link.
@@ -697,10 +705,22 @@ jobs:
         run: |
           set -euo pipefail
           unit=.build/link-unit
-          for f in libtebako_driver.a libtfs.a include/tebako/fs/c_api.h; do
+          # The wasi link unit is the wasm32-wasip1 driver staticlib alone
+          # (its tfs dependency is compiled in — LimniFS-only, no native
+          # closure): no separate libtfs.a.
+          if [ "${{ matrix.env.os }}" = "wasi" ]; then
+            wasi_unit_files="libtebako_driver.a include/tebako/fs/c_api.h include/tebako/fs/platform.h"
+          else
+            wasi_unit_files="libtebako_driver.a libtfs.a include/tebako/fs/c_api.h"
+          fi
+          for f in $wasi_unit_files; do
             test -s "$unit/$f" || { echo "::error::restored staged unit lacks $unit/$f — bump the link-unit-staged key prefix and re-run"; exit 1; }
           done
-          compgen -G "$unit/closure/*.a" > /dev/null || { echo "::error::restored staged unit carries no closure/*.a — bump the link-unit-staged key prefix and re-run"; exit 1; }
+          # windows/arm64 and the wasi row are limnifs-only (empty closure
+          # BY DESIGN): the wasm target builds no C-backed backend at all.
+          if [ "${{ matrix.env.os }}" != "wasi" ]; then
+            compgen -G "$unit/closure/*.a" > /dev/null || { echo "::error::restored staged unit carries no closure/*.a — bump the link-unit-staged key prefix and re-run"; exit 1; }
+          fi
           echo "restored staged link unit OK: $(find "$unit/closure" -name '*.a' | wc -l) closure archives"
       - uses: dtolnay/rust-toolchain@e43eeffd51aefeea929f4ea14e09fd077153e788 # 1.94.1
         if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os == 'macos'
@@ -754,7 +774,7 @@ jobs:
           key: cmake-musl-3.31.8-${{ matrix.env.arch }}
           save-always: true
       - name: Stage the POSIX link unit
-        if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os != 'windows'
+        if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os != 'windows' && matrix.env.os != 'wasi'
         env:
           # Only the macos baseline restore needs it (gh release download);
           # the container flavors build the ports in-leg by design.
@@ -762,6 +782,24 @@ jobs:
         # Everything lives in ci/link-unit-posix.sh (reviewed,
         # shellcheck-able) — never inline run-blocks.
         run: sh ci/link-unit-posix.sh ${{ matrix.env.os }} ${{ matrix.env.arch }}
+
+      # The wasi link unit (tamatebako/tebako#1309): the product
+      # publishes no wasm link-unit tarball, so the wasm32-wasip1
+      # driver/tfs staticlibs are source-staged here — the wasm sibling
+      # of the POSIX staging above, with no native closure (the wasm
+      # target is LimniFS-only). The ecosystem Rust pin flows from compute
+      # exactly as the macos step's does, with the wasm target added.
+      - name: Pin the ecosystem Rust toolchain (link unit, wasi)
+        if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os == 'wasi'
+        uses: dtolnay/rust-toolchain@e43eeffd51aefeea929f4ea14e09fd077153e788 # 1.94.1
+        with:
+          targets: wasm32-wasip1
+          toolchain: ${{ needs.compute.outputs.rust-version }}
+      - name: Stage the wasm link unit
+        if: steps.published.outputs.hit != 'true' && steps.staged.outputs.cache-hit != 'true' && matrix.env.os == 'wasi'
+        # Everything lives in ci/link-unit-wasi.sh (reviewed,
+        # shellcheck-able) — never inline run-blocks.
+        run: bash ci/link-unit-wasi.sh
 
       # The windows source staging (the pin's miss path): the steps the
       # build legs carried in-matrix before the hoist — once per run
@@ -1069,13 +1107,22 @@ jobs:
         run: |
           set -euo pipefail
           unit=.build/link-unit
-          for f in libtebako_driver.a libtfs.a include/tebako/fs/c_api.h; do
+          # The wasi link unit is the wasm32-wasip1 driver staticlib alone
+          # (its LimniFS-only tfs dependency is compiled in): no libtfs.a.
+          if [ "${{ matrix.env.os }}" = "wasi" ]; then
+            unit_files="libtebako_driver.a include/tebako/fs/c_api.h include/tebako/fs/platform.h"
+          else
+            unit_files="libtebako_driver.a libtfs.a include/tebako/fs/c_api.h"
+          fi
+          for f in $unit_files; do
             test -s "$unit/$f" || { echo "::error::missing link-unit input $unit/$f — the link-unit job's artifact is incomplete"; exit 1; }
           done
           # windows/arm64 ships limnifs-only: closure/ is empty BY DESIGN
           # (ci/link-unit-download.sh carries the same exemption) — every
-          # other platform keeps the non-empty closure contract.
-          if [ "${{ matrix.env.os }}/${{ matrix.env.arch }}" != "windows/arm64" ]; then
+          # other platform keeps the non-empty closure contract. The wasi
+          # row is limnifs-only too: the wasm target builds no C-backed
+          # backend and no crypto (tebako#1309, spec 17 §1a).
+          if [ "${{ matrix.env.os }}/${{ matrix.env.arch }}" != "windows/arm64" ] && [ "${{ matrix.env.os }}" != "wasi" ]; then
             compgen -G "$unit/closure/*.a" > /dev/null || { echo "::error::$unit carries no closure/*.a — the link-unit job's artifact is incomplete"; exit 1; }
           fi
           echo "staged link unit OK: $(find "$unit/closure" -name '*.a' 2>/dev/null | wc -l) closure archives"
@@ -1293,7 +1340,12 @@ jobs:
         if: matrix.env.container == null && matrix.env.os != 'windows'
         uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
         with:
-          ruby-version: 3.3
+          # The wasi leg's ruby cross build needs a SAME-version baseruby
+          # (ruby's wasm/README.md) — the builder takes the ruby running
+          # tools/build_runtime (RbConfig.ruby) as the baseruby, so this
+          # leg installs the matrix version; the native legs keep 3.3
+          # (their baseruby is pinned inside the build tree).
+          ruby-version: ${{ matrix.env.os == 'wasi' && matrix.ruby.version || '3.3' }}
           bundler-cache: false
 
       # The Brewfile is the pin: --no-upgrade stops brew from upgrading
@@ -1393,8 +1445,12 @@ jobs:
           # reads it into the ruby_sha field).
           export TEBAKO_TC_RUBY_SHA="${{ needs.roll-source.outputs.ruby-sha }}"
           export TEBAKO_BUILD_TOOLCHAIN_JSON="$(sh ci/record-toolchain.sh)"
+          # The wasi leg builds the portable wasm32-wasip1 runtime pair
+          # (the WasiBuilder form: wasi-sdk + binaryen + the wasm link
+          # unit); the native legs build for their own host (Builder).
           tools/build_runtime --ruby "${{ matrix.ruby.version }}" --output "runtime-packages/$runtime" --prefix .build \
-            --src-mirror "file://${{ github.workspace }}/.build/spec22-src-roll" --src-release spec22-chain
+            --src-mirror "file://${{ github.workspace }}/.build/spec22-src-roll" --src-release spec22-chain \
+            ${{ matrix.env.os == 'wasi' && '--platform wasi' || '' }}
 
       # The image step's tfs CLI is fetched IN-BUILDER by TfsTool —
       # pin-verified against the contract.yml link_unit_release's published
@@ -1975,7 +2031,7 @@ jobs:
       # container legs built inside the image, so only the exe side is
       # host-visible there.
       - name: Check tebako_main symbol provenance (S51)
-        if: matrix.env.os != 'windows'
+        if: matrix.env.os != 'windows' && matrix.env.os != 'wasi'
         shell: bash
         run: |
           set -euo pipefail
@@ -2011,7 +2067,7 @@ jobs:
           bundler-cache: true
 
       - name: Boot-smoke the fresh runtime
-        if: matrix.env.os != 'windows' && matrix.env.os != 'linux-musl'
+        if: matrix.env.os != 'windows' && matrix.env.os != 'linux-musl' && matrix.env.os != 'wasi'
         shell: bash
         env:
           TEBAKO_RUNTIME_ROOT: runtime-packages
@@ -2147,6 +2203,30 @@ jobs:
           bundle install --jobs 4 --retry 3
           bundle exec rspec --tag boot_smoke --format documentation
 
+      # The wasi pair's boot smoke (the wasm sibling of the native boot
+      # smokes above): a wasm module cannot exec on the runner, so the
+      # pair boots under the pinned wasm host (ci/wasm-host.sh installs
+      # wasmtime) with the env image's directory preopened at the
+      # tebako-wasm guest directory (/tebako/env). spec/wasi_boot_smoke_spec.rb
+      # asserts from INSIDE the guest: the ruby version + platform, stdlib
+      # requires resolving under the mounted image at the runtime root
+      # (/__tfs__), the driver's exported TEBAKO_CONTRACT_VERSION matching
+      # contract.yml, and the guest exit status through the host. The
+      # openssl canary records "fail": the wasi ext set excludes openssl
+      # (it would need a cross-built C library — WasiBuilder::WASI_EXTENSIONS).
+      - name: Boot-smoke the fresh runtime (wasi, under wasmtime)
+        if: matrix.env.os == 'wasi'
+        shell: bash
+        env:
+          TEBAKO_RUNTIME_ROOT: runtime-packages
+          TEBAKO_SMOKE_EXPECT_OPENSSL: fail
+        run: |
+          set -euo pipefail
+          eval "$(bash ci/wasm-host.sh "$RUNNER_TEMP/wasm-host")"
+          gem install bundler --no-document || true
+          bundle install --jobs 4 --retry 3
+          bundle exec rspec spec/wasi_boot_smoke_spec.rb --tag boot_smoke_wasi --format documentation
+
       # The spawn-edge acceptance (#211): the per-leg gate for the
       # executable-edge spawn surface — a consumer payload array-spawning
       # an exposed provider command through the driver's spawn plan, the
@@ -2170,7 +2250,7 @@ jobs:
           path: ruby-harness
 
       - name: Spawn-edge acceptance (POSIX legs)
-        if: matrix.env.os != 'windows' && matrix.env.os != 'linux-musl'
+        if: matrix.env.os != 'windows' && matrix.env.os != 'linux-musl' && matrix.env.os != 'wasi'
         shell: bash
         env:
           RUNTIME_PKG_DIR: runtime-packages

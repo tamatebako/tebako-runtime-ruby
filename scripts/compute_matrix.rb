@@ -122,16 +122,20 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   # The wasi platform's gates (tamatebako/tebako#1309): the portable
   # runtime pair needs (1) the source factory's wasm32-wasip1 tarballs in
   # the pinned release — without them there is no tree to build — and (2)
-  # the wasm pair build leg itself, which lands with the pair's builder
-  # model (the wasi-sdk interpreter module linked against the
-  # tebako-driver crate compiled for wasm32-wasip1, and its publish lane).
-  # Until both hold, a wasi row is dropped LOUDLY naming the unmet
-  # condition — the same discipline as the windows/arm64 gates.
+  # the owner's TEBAKO_ENABLE_WASI_LEG arm switch (the leg is wired:
+  # WasiBuilder + ci/link-unit-wasi.sh; the switch keeps the leg off until
+  # the owner validates the first catalog). Until both hold, a wasi row is
+  # dropped LOUDLY naming the unmet condition — the same discipline as the
+  # windows/arm64 gates.
   WASI_NO_SOURCE_NOTE = "the pinned tamatebako/ruby release publishes no " \
                         "tfs-ruby-<v>-src-wasm32-wasip1.tar.gz (the source factory's wasm32-wasip1 scenario)"
-  WASI_LEG_UNWIRED_NOTE = "the wasm pair build leg is not wired yet (the wasi-sdk interpreter build + the cargo " \
-                          "wasm32-wasip1 driver link land with the wasm runtime pair; arm the TEBAKO_ENABLE_WASI_LEG " \
-                          "repository variable once they do)"
+  # The leg itself IS wired (tools/build_runtime --platform wasi: the
+  # pinned wasi-sdk/binaryen toolchain, the source-staged wasm link unit
+  # ci/link-unit-wasi.sh, the WasiBuilder build); the arm switch stays
+  # the owner's — arming TEBAKO_ENABLE_WASI_LEG schedules the leg.
+  WASI_LEG_UNARMED_NOTE = "the wasi leg is not armed (the wasm pair build leg is wired: " \
+                          "tools/build_runtime --platform wasi + ci/link-unit-wasi.sh; arm it with the " \
+                          "TEBAKO_ENABLE_WASI_LEG repository variable)"
   # The source pin file: a diff that moves DEFAULT_RELEASE rebuilds exactly
   # the versions whose tarballs moved in the scenarios each platform
   # consumes (the pin lands by merge — no external sender required).
@@ -601,7 +605,7 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
 
   def wasi_block_reason
     return WASI_NO_SOURCE_NOTE unless wasm_source_published?
-    return WASI_LEG_UNWIRED_NOTE unless wasi_leg_armed?
+    return WASI_LEG_UNARMED_NOTE unless wasi_leg_armed?
 
     nil
   end
