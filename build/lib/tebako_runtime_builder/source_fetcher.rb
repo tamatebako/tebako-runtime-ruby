@@ -42,7 +42,7 @@ module TebakoRuntimeBuilder
   # internal patch layout.
   class SourceFetcher # rubocop:disable Metrics/ClassLength
     REPO = "tamatebako/ruby"
-    DEFAULT_RELEASE = "v0.2.45"
+    DEFAULT_RELEASE = "v0.2.46"
     MAX_REDIRECTS = 5
 
     def initialize(cache_dir:, release: DEFAULT_RELEASE, mirror: nil)
