@@ -105,7 +105,8 @@ RSpec.describe MatrixComputer do
     end
   ensure
     %w[GITHUB_EVENT_NAME GITHUB_EVENT_PATH MATRIX_RUBY_FILTER MATRIX_ARCH_FILTER GITHUB_OUTPUT MATRIX_JSON_PATH
-       BUILD_GRAPH_PATH CONTRACT_YML_PATH PUBLISH TEBAKO_SERVE_WINDOWS_ARM64 GITHUB_TOKEN].each do |k|
+       BUILD_GRAPH_PATH CONTRACT_YML_PATH PUBLISH TEBAKO_SERVE_WINDOWS_ARM64 TEBAKO_ENABLE_WASI_LEG
+       GITHUB_TOKEN].each do |k|
       ENV.delete(k)
     end
     out_file.unlink
@@ -446,6 +447,59 @@ RSpec.describe MatrixComputer do
   # gate (publish runs — the owner's TEBAKO_SERVE_WINDOWS_ARM64
   # variable). Locked here so a planner edit can never silently schedule
   # the leg or half-serve a release with it.
+  # The wasi platform (the portable wasm32-wasip1 pair, tebako#1309) is
+  # wired but gated: the pinned source release must carry the
+  # wasm32-wasip1 tarball (cleanup-side: the source factory's wasm
+  # scenario) and the wasm pair build leg must be armed
+  # (TEBAKO_ENABLE_WASI_LEG). Locked here so a planner edit can never
+  # silently schedule a wasm leg.
+  context "with the wasi platform" do
+    let(:matrix_json) do
+      super().merge("env" => super()["env"] +
+                              [{ "host" => "ubuntu-24.04", "container" => nil, "os" => "wasi", "arch" => "wasm32" }])
+    end
+
+    def wasi_dispatch
+      run_computer("wasi", event: "workflow_dispatch", payload: {})
+    end
+
+    def wasm_sums(versions: %w[4.0.6])
+      sums = sums_for
+      versions.each { |v| sums["tfs-ruby-#{v}-src-wasm32-wasip1.tar.gz"] = "wasm-#{v}" }
+      sums
+    end
+
+    it "drops the wasi row loudly while the pinned source release carries no wasm tarball" do
+      out = nil
+      note = %r{WARN: note: wasi skipped — the pinned tamatebako/ruby release publishes no}
+      expect { out = wasi_dispatch }.to output(note).to_stdout
+      expect(legs(out)).to eq("false")
+      expect(JSON.parse(out[/^env-matrix=(.+)$/, 1])).to be_empty
+    end
+
+    it "drops the wasi row loudly naming the unwired leg once the source tarball exists but the leg is unarmed" do
+      sums_by_pin[nil] = wasm_sums
+      out = nil
+      expect do
+        out = wasi_dispatch
+      end.to output(/WARN: note: wasi skipped — the wasm pair build leg is not wired yet/).to_stdout
+      expect(legs(out)).to eq("false")
+    end
+
+    it "emits only the versions whose wasm tarball the pin carries once the leg is armed" do
+      sums_by_pin[nil] = wasm_sums(versions: %w[4.0.6])
+      ENV["TEBAKO_ENABLE_WASI_LEG"] = "true"
+      out = nil
+      expect { out = wasi_dispatch }.not_to output(/wasi skipped/).to_stdout
+      expect(legs(out)).to eq("true")
+      rubies = JSON.parse(out[/^ruby-matrix=(.+)$/, 1])
+      expect(rubies.map { |r| [r["version"], r["src_sha256"]] }).to eq([["4.0.6", "wasm-4.0.6"]])
+      env = JSON.parse(out[/^env-matrix=(.+)$/, 1])
+      expect(env.map { |e| [e["os"], e["arch"], e["host_id"], e["sign_tool_host_id"]] })
+        .to eq([%w[wasi wasm32 wasi-wasm32 linux-gnu-x86_64]])
+    end
+  end
+
   context "with the windows/arm64 leg" do
     let(:arm64_unit) { "link-unit-9.9.9-aarch64-windows-gnu.tar.gz" }
 

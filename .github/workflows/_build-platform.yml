@@ -69,7 +69,7 @@ on:
   workflow_call:
     inputs:
       platform:
-        description: 'windows | linux-gnu | linux-musl | macos'
+        description: 'windows | linux-gnu | linux-musl | macos | wasi'
         required: true
         type: string
       ruby_filter:
@@ -218,16 +218,23 @@ jobs:
           pristine="$PWD/.build/spec22-roll/pristine"
           mkdir -p "$out" "$pristine"
           case "${{ inputs.platform }}" in
-            windows)    platform=msys;       passes="1 2" ;;
-            linux-musl) platform=linux-musl; passes="2" ;;
-            *)          platform=linux-gnu;  passes="2" ;;
+            windows)    platform=msys;          passes="1 2" ;;
+            linux-musl) platform=linux-musl;    passes="2" ;;
+            wasi)       platform=wasm32-wasip1; passes="2" ;;
+            *)          platform=linux-gnu;     passes="2" ;;
           esac
           cd ruby-src
-          for v in $(ruby -ryaml -e 'puts YAML.load_file("versions.yml")["versions"].keys'); do
+          # The wasm roll carries only the versions the source factory
+          # opts into the wasm32-wasip1 scenario (the others ship no wasm
+          # tree); every other platform rolls the full version set.
+          want_scenario=""
+          [ "$platform" = "wasm32-wasip1" ] && want_scenario="wasm32-wasip1"
+          for v in $(ruby -ryaml -e 'want = ARGV[0].to_s; YAML.load_file("versions.yml")["versions"].each { |name, d| puts name if want.empty? || (d["scenarios"] || []).include?(want) }' "$want_scenario"); do
             for p in $passes; do
               case "${{ inputs.platform }}" in
                 windows)    asset="tfs-ruby-$v-src-msys-pass$p.tar.gz" ;;
                 linux-musl) asset="tfs-ruby-$v-src-linux-musl.tar.gz" ;;
+                wasi)       asset="tfs-ruby-$v-src-wasm32-wasip1.tar.gz" ;;
                 *)          asset="tfs-ruby-$v-src.tar.gz" ;;
               esac
               [ -f "$out/$asset" ] && continue
@@ -273,7 +280,20 @@ jobs:
           set -euo pipefail
           out="$PWD/.build/spec22-roll/dist"
           [ -d "$out" ] || { echo "::error::the source roll directory is missing: $out"; exit 1; }
-          ( cd "$out" && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done )
+          # An empty roll is valid (the wasi platform rolls only the
+          # versions the source factory opted into the wasm32-wasip1
+          # scenario; none opted in yet ⇒ nothing to sidecar, and the
+          # compute gate drops the wasi rows loudly).
+          ( cd "$out" && for f in *.tar.gz; do [ -e "$f" ] || continue; sha256sum "$f" > "$f.sha256"; done )
+          echo "sidecars written for $(ls "$out"/*.tar.gz 2>/dev/null | wc -l) tarball(s)"
+          # actions/upload-artifact creates NO artifact for an empty path,
+          # and the compute job downloads this artifact by name. An empty
+          # roll (the wasi platform before any version opts into the wasm
+          # scenario) plants a marker so the artifact exists; the compute
+          # gate reads the empty index and drops the wasi rows loudly.
+          if ! ls "$out"/*.tar.gz >/dev/null 2>&1; then
+            echo "empty roll: no tarballs rolled for ${{ inputs.platform }}" > "$out/ROLL-EMPTY"
+          fi
 
       - name: Upload the roll
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -501,6 +521,11 @@ jobs:
           # a publish run serves it only with the variable armed).
           PUBLISH: ${{ inputs.publish }}
           TEBAKO_SERVE_WINDOWS_ARM64: ${{ vars.TEBAKO_SERVE_WINDOWS_ARM64 }}
+          # The wasi platform's serving gate (compute_matrix's wasi
+          # gate): the wasm pair build leg lands with the wasm runtime
+          # pair — until it is wired AND the source pin carries the
+          # wasm32-wasip1 tarballs, every wasi row is dropped loudly.
+          TEBAKO_ENABLE_WASI_LEG: ${{ vars.TEBAKO_ENABLE_WASI_LEG }}
           # compute_matrix reads the tamatebako/tebako release API (the
           # windows legs' asset gate): authenticated calls keep the
           # shared runner NAT's 60/h budget out of the plan.

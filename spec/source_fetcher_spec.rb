@@ -146,6 +146,12 @@ RSpec.describe TebakoRuntimeBuilder::SourceFetcher do
         .to eq(["tfs-ruby-3.3.7-src-linux-musl.tar.gz"])
     end
 
+    it "resolves the wasm32-wasip1 scenario for the wasi target" do
+      expect(described_class.scenario_asset_names("4.0.10",
+                                                  TebakoRuntimeBuilder::Platform.new("wasm32-wasip1", "wasm32")))
+        .to eq(["tfs-ruby-4.0.10-src-wasm32-wasip1.tar.gz"])
+    end
+
     it "names a prerelease version's asset" do
       expect(described_class.scenario_asset_names("4.1.0-preview2",
                                                   TebakoRuntimeBuilder::Platform.new("arm64-darwin23", "arm64")))

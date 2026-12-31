@@ -39,6 +39,7 @@ module TebakoRuntimeBuilder
       @musl = @ostype =~ /linux-musl/ ? true : false
       @macos = @ostype =~ /darwin/ ? true : false
       @msys  = @ostype =~ /msys|mingw|cygwin/ ? true : false
+      @wasi  = @ostype =~ /wasi/ ? true : false
 
       # The mount-root CONVENTION (tamatebako/ruby's patch literals are
       # the owner — keep these equal to them). Builds never fall back to
@@ -94,6 +95,14 @@ module TebakoRuntimeBuilder
       @msys
     end
 
+    # The portable wasm32-wasip1 target (tebako#1309): one interpreter
+    # module for every wasm host, never a native build. The CMake/native
+    # path does not serve it (m_files raises named) — the wasm pair build
+    # is its own leg.
+    def wasi?
+      @wasi
+    end
+
     # The msys2 environment this mingw host builds in: the pacman package
     # namespace (pactoys' pacboy resolves `:p` against it —
     # mingw-w64-<ucrt-x86_64|clang-aarch64>-*) and the msys2 toolchain root
@@ -146,7 +155,8 @@ module TebakoRuntimeBuilder
       %w[linux-gnu x86_64] => "linux-gnu-x86_64",
       %w[linux-gnu arm64] => "linux-gnu-arm64",
       %w[linux-musl x86_64] => "linux-musl-x86_64",
-      %w[linux-musl arm64] => "linux-musl-arm64"
+      %w[linux-musl arm64] => "linux-musl-arm64",
+      %w[wasi wasm32] => "wasi-wasm32"
     }.freeze
 
     # The lookup for callers with no detected host (the release pipeline's
@@ -176,6 +186,12 @@ module TebakoRuntimeBuilder
       %w[macos arm64] => "macos-arm64",
       %w[windows x86_64] => "x86_64-windows-gnu",
       %w[windows arm64] => "aarch64-windows-gnu"
+      # wasi/wasm32 deliberately has NO published link-unit pid: the
+      # product publishes no wasm link-unit tarball, and the wasm pair
+      # links the tebako-driver crate built for wasm32-wasip1 from
+      # source (tebako#1309, spec 17 §1a). link_unit_pid_for("wasi",
+      # "wasm32") therefore fails named — the wasm leg never asks the
+      # native link-unit staging for an artifact that cannot exist.
     }.freeze
 
     # The lookup for callers with no detected host (the planner's artifact
@@ -195,6 +211,7 @@ module TebakoRuntimeBuilder
     # its use until the platform ships — the leg's publish gate keeps a
     # served manifest from reaching consumers before that.
     TPKG_TRIPLETS = {
+      "wasi-wasm32" => "wasm32-wasi",
       "windows-ucrt64" => "x86_64-windows-ucrt",
       "windows-ucrt-arm64" => "aarch64-windows-ucrt",
       "macos-arm64" => "aarch64-macos",
@@ -225,7 +242,8 @@ module TebakoRuntimeBuilder
       "macos-x86_64" => "x86_64-apple-darwin",
       "macos-arm64" => "aarch64-apple-darwin",
       "windows-ucrt64" => "x86_64-w64-mingw32",
-      "windows-ucrt-arm64" => "aarch64-w64-mingw32"
+      "windows-ucrt-arm64" => "aarch64-w64-mingw32",
+      "wasi-wasm32" => "wasm32-wasip1"
     }.freeze
 
     # This platform's canonical configure triplet. darwin_major: the macOS
@@ -320,6 +338,7 @@ module TebakoRuntimeBuilder
       when /msys|mingw|cygwin/ then "windows"
       when /darwin/ then "macos"
       when /linux-musl/ then "linux-musl"
+      when /wasi/ then "wasi"
       when /linux/ then "linux-gnu"
       else
         raise TebakoRuntimeBuilder::Error.new(@ostype, 112)
@@ -330,6 +349,7 @@ module TebakoRuntimeBuilder
       case @arch
       when /^(x86_64|amd64|x64)$/ then "x86_64"
       when /^(aarch64|arm64)$/ then "arm64"
+      when /^wasm32$/ then "wasm32"
       else
         raise TebakoRuntimeBuilder::Error.new(@arch, 112)
       end

@@ -52,6 +52,8 @@ platforms:
     - ci/check_symbol_provenance.sh
     - Brewfile
     - .github/workflows/build-macos.yml
+  wasi:
+    - .github/workflows/build-wasi.yml
 
 # Validation-only changes (specs, lint config): run the tidy validation
 # legs, never a publish-shaped build.
