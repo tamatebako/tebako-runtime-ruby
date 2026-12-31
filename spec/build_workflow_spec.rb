@@ -583,6 +583,33 @@ RSpec.describe "build-platform reusable workflow" do
       expect(step.dig("with", "toolchain")).to eq("${{ needs.compute.outputs.rust-version }}")
     end
   end
+
+  # The wasi leg (tamatebako/tebako#1309): the link unit is source-staged
+  # for wasm32-wasip1 (the product publishes no wasm link-unit tarball),
+  # the build leg passes --platform wasi to build_runtime (the WasiBuilder
+  # form), and the pair is boot-smoked under the pinned wasm host before
+  # the upload — a wasm module cannot exec on the runner.
+  it "stages the wasm link unit for wasm32-wasip1 and builds the wasi pair through --platform wasi" do
+    link_steps = workflow.fetch("jobs").fetch("link-unit").fetch("steps")
+    rust = link_steps.find { |step| step["name"].to_s == "Pin the ecosystem Rust toolchain (link unit, wasi)" }
+    expect(rust).not_to be_nil
+    expect(rust.dig("with", "targets")).to eq("wasm32-wasip1")
+    expect(rust.dig("with", "toolchain")).to eq("${{ needs.compute.outputs.rust-version }}")
+    stage = link_steps.find { |step| step["name"].to_s == "Stage the wasm link unit" }
+    expect(stage).not_to be_nil
+    expect(stage.fetch("run")).to include("ci/link-unit-wasi.sh")
+    expect(stage["if"].to_s).to include("steps.published.outputs.hit != 'true'", "matrix.env.os == 'wasi'")
+
+    host = workflow.fetch("jobs").fetch("build").fetch("steps").find { |step| step["name"] == "Build runtime" }
+    expect(host.fetch("run")).to include("--platform wasi")
+
+    smoke = workflow.fetch("jobs").fetch("build").fetch("steps")
+                     .find { |step| step["name"].to_s == "Boot-smoke the fresh runtime (wasi, under wasmtime)" }
+    expect(smoke).not_to be_nil
+    expect(smoke["if"].to_s).to include("matrix.env.os == 'wasi'")
+    expect(smoke.fetch("run")).to include("ci/wasm-host.sh", "--tag boot_smoke_wasi")
+    expect(smoke.dig("env", "TEBAKO_SMOKE_EXPECT_OPENSSL")).to eq("fail")
+  end
 end
 
 # The coordinator after spec 13 §2a's de-rendezvous (roadmap 85) and spec
@@ -858,11 +885,11 @@ RSpec.describe "publish coordinator workflow" do
       lines = full.map { |v| v.split(".").first(2).join(".") }.uniq
       out = run_plan(ruby_filter: "full")
       shards = out.fetch("shards")
-      expect(shards.size).to eq(lines.size * 4)
+      expect(shards.size).to eq(lines.size * 5)
       tags = shards.map { |s| s["release_tag"] }
       expect(tags).to include("v#{version}-ruby#{lines.last}-linux-gnu")
-      expect(shards.map { |s| s["platform"] }.uniq).to match_array(%w[windows linux-gnu linux-musl macos])
-      %w[windows linux-gnu linux-musl macos].each do |platform|
+      expect(shards.map { |s| s["platform"] }.uniq).to match_array(%w[windows linux-gnu linux-musl macos wasi])
+      %w[windows linux-gnu linux-musl macos wasi].each do |platform|
         key = "shards_#{platform.tr("-", "_")}"
         expect(out.fetch(key).map { |s| s["platform"] }.uniq).to eq([platform])
         expect(out.fetch(key).size).to eq(lines.size)
@@ -884,12 +911,12 @@ RSpec.describe "publish coordinator workflow" do
                     .fetch("ruby").fetch("catalog")
       lines = catalog.map { |v| v.split(".").first(2).join(".") }.uniq
       shards = run_plan(ruby_filter: "catalog").fetch("shards")
-      expect(shards.size).to eq(lines.size * 4)
+      expect(shards.size).to eq(lines.size * 5)
     end
   end
 
   it "threads one planned shard to every platform caller" do
-    %w[windows linux-gnu linux-musl macos].each do |platform|
+    %w[windows linux-gnu linux-musl macos wasi].each do |platform|
       job = workflow.fetch("jobs").fetch(platform)
       expect(job.dig("strategy", "matrix", "shard").to_s).to include("needs.plan.outputs.shards")
       expect(job.fetch("with").fetch("ruby_filter")).to eq("${{ matrix.shard.ruby_filter }}")
@@ -899,7 +926,7 @@ RSpec.describe "publish coordinator workflow" do
   end
 
   it "threads publish (never force_rebuild) from the coordinator into every platform caller" do
-    %w[windows linux-gnu linux-musl macos].each do |platform|
+    %w[windows linux-gnu linux-musl macos wasi].each do |platform|
       job = workflow.fetch("jobs").fetch(platform)
       with = job.fetch("with")
       expect(with["publish"])

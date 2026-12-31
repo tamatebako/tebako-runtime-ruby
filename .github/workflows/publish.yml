@@ -107,7 +107,7 @@ on:
         type: string
         default: 'full'
       platform:
-        description: 'Platform slice: "all" or one of windows | linux-gnu | linux-musl | macos'
+        description: 'Platform slice: "all" or one of windows | linux-gnu | linux-musl | macos | wasi'
         type: string
         default: 'all'
       arch_filter:
@@ -168,6 +168,7 @@ jobs:
       shards_linux_gnu: ${{ steps.plan.outputs.shards_linux_gnu }}
       shards_linux_musl: ${{ steps.plan.outputs.shards_linux_musl }}
       shards_macos: ${{ steps.plan.outputs.shards_macos }}
+      shards_wasi: ${{ steps.plan.outputs.shards_wasi }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: plan
@@ -181,7 +182,7 @@ jobs:
             filter = ENV.fetch("RUBY_FILTER", "").strip
             override = ENV.fetch("RELEASE_TAG", "").strip
             version = File.read("VERSION").strip
-            platforms = %w[windows linux-gnu linux-musl macos]
+            platforms = %w[windows linux-gnu linux-musl macos wasi]
 
             rubies = if %w[full tidy catalog].include?(filter)
                        matrix.fetch(filter)
@@ -451,6 +452,36 @@ jobs:
       release_tag: ${{ matrix.shard.release_tag }}
     secrets: inherit
 
+  # The wasi pair (tamatebako/tebako#1309): the portable wasm32-wasip1
+  # runtime pair, gated in compute_matrix behind TEBAKO_ENABLE_WASI_LEG
+  # and the source pin's wasm tarball. The leg is the same reusable
+  # workflow — compute drops every wasi row loudly while unarmed, so an
+  # unarmed run computes run=false here in seconds.
+  wasi:
+    needs: [prepare-release, plan]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards_wasi || '[{"ruby_filter":"","release_tag":""}]') }}
+    if: ${{ always() && !cancelled() && !inputs.registry_only && (github.event_name == 'repository_dispatch' || inputs.platform == 'all' || inputs.platform == 'wasi') }}
+    uses: ./.github/workflows/_build-platform.yml
+    # The same grant set as the other platform callers (a reusable
+    # workflow never elevates past its caller's grant).
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      actions: write
+      attestations: write
+    with:
+      platform: wasi
+      ruby_filter: ${{ matrix.shard.ruby_filter }}
+      arch_filter: ${{ inputs.arch_filter || '' }}
+      audit: ${{ inputs.audit || false }}
+      publish: ${{ github.event_name == 'repository_dispatch' || inputs.publish }}
+      release_tag: ${{ matrix.shard.release_tag }}
+    secrets: inherit
+
   # The ONE release job per coordinator run. Spec 13 §2a's de-rendezvous
   # moved the publish into the legs (write-once per-leg names — no shared
   # release-asset mutation remains), and spec 36 §6 moved the AUDIT to the
@@ -461,7 +492,7 @@ jobs:
   # 20 same-base PRs editing one file conflicted once the first merged).
   release:
     name: Check the run + publish the registry
-    needs: [plan, windows, linux-gnu, linux-musl, macos]
+    needs: [plan, windows, linux-gnu, linux-musl, macos, wasi]
     runs-on: ubuntu-latest
     # The legs publish; this job only reads the release and pushes the
     # one registry branch. The 2026-08-09 hostage lesson still
@@ -475,7 +506,7 @@ jobs:
     # repository_dispatch) and at least one platform actually built —
     # or unconditionally under registry_only, which builds nothing and
     # renders from the release as it stands.
-    if: ${{ always() && !cancelled() && (((github.event_name == 'repository_dispatch' || inputs.publish || inputs.audit) && (needs.windows.result == 'success' || needs.linux-gnu.result == 'success' || needs.linux-musl.result == 'success' || needs.macos.result == 'success')) || inputs.registry_only) }}
+    if: ${{ always() && !cancelled() && (((github.event_name == 'repository_dispatch' || inputs.publish || inputs.audit) && (needs.windows.result == 'success' || needs.linux-gnu.result == 'success' || needs.linux-musl.result == 'success' || needs.macos.result == 'success' || needs.wasi.result == 'success')) || inputs.registry_only) }}
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
@@ -544,6 +575,7 @@ jobs:
           mark "${{ github.event_name == 'repository_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux-gnu' }}"  "${{ needs.linux-gnu.result }}"  linux-gnu
           mark "${{ github.event_name == 'repository_dispatch' || inputs.platform == 'all' || inputs.platform == 'linux-musl' }}"  "${{ needs.linux-musl.result }}"  linux-musl
           mark "${{ github.event_name == 'repository_dispatch' || inputs.platform == 'all' || inputs.platform == 'macos' }}"      "${{ needs.macos.result }}"      macos
+          mark "${{ github.event_name == 'repository_dispatch' || inputs.platform == 'all' || inputs.platform == 'wasi' }}"       "${{ needs.wasi.result }}"       wasi
           if [ -n "$failed" ]; then
             echo "::error::these platforms were selected but did not build green — their packages did not land:$failed"
             exit 1
@@ -672,8 +704,8 @@ jobs:
               # per-shard renderer; when suffixed shard tags exist, they
               # are the shard set.
               | (if ($suffixed | length) > 0 then $suffixed else [ $all[] | select(. == $v) ] end) as $tags
-              | ["windows", "linux-gnu", "linux-musl", "macos"] as $platforms
-              | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos)$")?) // null) as $m
+              | ["windows", "linux-gnu", "linux-musl", "macos", "wasi"] as $platforms
+              | [ $tags[] | { tag: ., key: (((capture("-ruby(?<line>[0-9.]+)-(?<platform>windows|linux-gnu|linux-musl|macos|wasi)$")?) // null) as $m
                                 | if $m then [($m.line | split(".") | map(tonumber)), ($platforms | index($m.platform))] else [[0], 9] end) } ]
               | sort_by(.key) | map({release_tag: .tag})' "$releases_json")"
             [ "$shards" != "[]" ] || {

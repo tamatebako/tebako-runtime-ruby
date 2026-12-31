@@ -42,6 +42,12 @@ case "$os/$arch" in
   macos/arm64)       pid=macos-arm64 ;;
   windows/x86_64)    pid=x86_64-windows-gnu ;;
   windows/arm64)     pid=aarch64-windows-gnu ;;
+  # The wasi leg source-stages its link unit (ci/link-unit-wasi.sh) — no
+  # published wasm unit exists to flow an SBOM from (tebako#1309): the
+  # same miss rule as a unit-less platform, never an error.
+  wasi/wasm32)
+    echo "::notice::the wasi leg source-stages its link unit (no published wasm unit) — no upstream exe SBOM to flow"
+    exit 0 ;;
   *) echo "::error::no link-unit platform id for $os/$arch"; exit 64 ;;
 esac
 
