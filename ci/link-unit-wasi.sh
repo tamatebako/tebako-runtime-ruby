@@ -57,7 +57,9 @@ archive="$product/target/$target/release/libtebako_driver.a"
 # the tfs C ABI the patched ruby TUs call (tebako_fs_open) — the ruby link
 # fails an hour later without them, so the staging fails HERE by name.
 nm_tool=""
-for candidate in llvm-nm "$WASI_SDK_PATH/bin/llvm-nm"; do
+# WASI_SDK_PATH is provisioned later by the build leg, not by this staging
+# step; expand it only when set so `set -u` never trips on the staging run.
+for candidate in llvm-nm ${WASI_SDK_PATH:+"$WASI_SDK_PATH/bin/llvm-nm"}; do
   if command -v "$candidate" >/dev/null 2>&1; then nm_tool="$candidate"; break; fi
 done
 if [ -n "$nm_tool" ]; then
