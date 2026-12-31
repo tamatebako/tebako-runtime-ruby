@@ -640,7 +640,12 @@ jobs:
           # tebako_fs_dlalias2file, which the W2 dlmap patch links).
           ref: main
       - name: Checkout dwarfs-rs (link-unit sibling path dep)
-        if: steps.published.outputs.hit != 'true' && matrix.env.os != 'wasi'
+        # Checked out on every platform, wasi included: the wasm link unit
+        # builds no C backend (the wasm target is LimniFS-only), but the
+        # tebako-rs workspace manifest still names crates/tfs -> dwarfs-rs/
+        # dwarfs as a path dependency, and cargo refuses to load the
+        # workspace without that manifest on disk (run 52994727036).
+        if: steps.published.outputs.hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tamatebako/dwarfs-rs
@@ -680,15 +685,11 @@ jobs:
         shell: bash
         run: |
           echo "tebako=$(git -C tebako-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          # The wasi link unit is the wasm32-wasip1 driver/tfs staticlib
-          # alone — no dwarfs-rs closure (the wasm target is LimniFS-only),
-          # so the checkout above is skipped and its key segment is a
-          # constant.
-          if [ "${{ matrix.env.os }}" = "wasi" ]; then
-            echo "dwarfs=none" >> "$GITHUB_OUTPUT"
-          else
-            echo "dwarfs=$(git -C dwarfs-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          fi
+          # The wasi link unit stages no dwarfs-rs closure (the wasm target
+          # is LimniFS-only), but the checkout is present on every platform
+          # because the workspace manifest resolves its path dependency, so
+          # the key carries the real SHA like the native legs.
+          echo "dwarfs=$(git -C dwarfs-rs rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Cache the staged link unit
         if: steps.published.outputs.hit != 'true'
         id: staged
