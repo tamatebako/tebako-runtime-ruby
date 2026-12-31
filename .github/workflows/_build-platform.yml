@@ -1344,9 +1344,15 @@ jobs:
           # The wasi leg's ruby cross build needs a SAME-version baseruby
           # (ruby's wasm/README.md) — the builder takes the ruby running
           # tools/build_runtime (RbConfig.ruby) as the baseruby, so this
-          # leg installs the matrix version; the native legs keep 3.3
-          # (their baseruby is pinned inside the build tree).
-          ruby-version: ${{ matrix.env.os == 'wasi' && matrix.ruby.version || '3.3' }}
+          # leg installs the matrix version; the native legs keep 3.3.12.
+          # The patch is pinned: the cached .build prefix bakes BASERUBY's
+          # absolute path into the ruby Makefile, so a floating '3.3'
+          # flipping to a newer patch while the cache key stays the same
+          # makes a restored tree call a baseruby that does not exist
+          # (macos arm64 ruby 4.0.10 leg, run 53031943821: "make:
+          # /Users/runner/hostedtoolcache/Ruby/3.3.12/arm64/bin/ruby:
+          # Command not found" after ruby/setup-ruby bumped the line).
+          ruby-version: ${{ matrix.env.os == 'wasi' && matrix.ruby.version || '3.3.12' }}
           bundler-cache: false
 
       # The Brewfile is the pin: --no-upgrade stops brew from upgrading
