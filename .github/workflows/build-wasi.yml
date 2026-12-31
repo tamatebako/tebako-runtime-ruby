@@ -1,0 +1,74 @@
+# Copyright (c) 2025-2026 [Ribose Inc](https://www.ribose.com).
+# All rights reserved.
+# This file is a part of tamatebako
+#
+# Redistribution and use in source and binary forms, with or without
+# modification, are permitted provided that the following conditions
+# are met:
+# 1. Redistributions of source code must retain the above copyright
+#    notice, this list of conditions and the following disclaimer.
+# 2. Redistributions in binary form must reproduce the above copyright
+#    notice, this list of conditions and the following disclaimer in the
+#    documentation and/or other materials provided with the distribution.
+#
+# THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+# ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+# TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+# PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDERS OR CONTRIBUTORS
+# BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+# CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+# SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+# INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+# CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+# ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+# POSSIBILITY OF SUCH DAMAGE.
+
+# The wasi trigger (the portable wasm32-wasip1 runtime pair,
+# tamatebako/tebako#1309) — deliberately thin, like the other platform
+# triggers. Every event hands the change set to _build-platform.yml,
+# whose compute stage walks .github/build-graph.yaml and decides
+# whether ANY wasi leg runs.
+#
+# The wasi platform is GATED in compute_matrix.rb: the pinned
+# tamatebako/ruby release must carry the wasm32-wasip1 source tarballs
+# (the source factory's wasm scenario) and the wasm pair build leg must
+# be armed with the TEBAKO_ENABLE_WASI_LEG repository variable (it lands
+# with the wasm pair's builder model: the wasi-sdk interpreter module
+# linked against the tebako-driver crate compiled for wasm32-wasip1, and
+# its publish lane). Until both hold, compute drops every wasi row with
+# a note naming the unmet condition and the run computes `run=false`.
+
+name: build-wasi
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - tpkg-registry.yaml
+      - "**/*.md"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ruby_filter:
+        description: 'Rubies: "full", "tidy", "catalog", or comma-separated versions'
+        type: string
+        default: 'full'
+      harness_ref:
+        description: 'Acceptance-harness ref in tamatebako/ruby (default main). Point at a ruby PR branch to iterate the harness WITHOUT merging it.'
+        type: string
+        default: 'main'
+
+jobs:
+  wasi:
+    uses: ./.github/workflows/_build-platform.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      actions: write
+      attestations: write
+    with:
+      platform: wasi
+      ruby_filter: ${{ inputs.ruby_filter || '' }}
+      harness_ref: ${{ inputs.harness_ref || 'main' }}
+    secrets: inherit

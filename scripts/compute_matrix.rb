@@ -86,7 +86,13 @@ require "tebako_runtime_builder"
 #      derive from this one walk, so a gated leg cannot half-serve: no
 #      expectation of its packages ever reaches the audit.
 #
-# Usage: compute_matrix.rb --platform <windows|linux-gnu|linux-musl|macos>
+# The wasi platform (the portable wasm32-wasip1 pair, tebako#1309) is
+# wired but gated OFF until the wasm pair build leg lands and the source
+# factory's wasm32-wasip1 tarballs are in the pinned release: compute
+# drops every wasi row with a loud note naming the unmet condition, and
+# the ruby list is the subset whose wasm source asset the pin carries.
+#
+# Usage: compute_matrix.rb --platform <windows|linux-gnu|linux-musl|macos|wasi>
 # Env:  GITHUB_EVENT_NAME / GITHUB_EVENT_PATH (the payload for diff SHAs),
 #       MATRIX_RUBY_FILTER (dispatch: full|tidy|catalog|a,comma,slice),
 #       MATRIX_ARCH_FILTER (optional arch within the platform),
@@ -113,11 +119,24 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
                          "builds the driver stack from source on arm64)".freeze
   ARM64_PUBLISH_GATE_NOTE = "the publish gate is OFF (arm the TEBAKO_SERVE_WINDOWS_ARM64 " \
                             "repository variable to serve windows/arm64 releases)"
+  # The wasi platform's gates (tamatebako/tebako#1309): the portable
+  # runtime pair needs (1) the source factory's wasm32-wasip1 tarballs in
+  # the pinned release — without them there is no tree to build — and (2)
+  # the wasm pair build leg itself, which lands with the pair's builder
+  # model (the wasi-sdk interpreter module linked against the
+  # tebako-driver crate compiled for wasm32-wasip1, and its publish lane).
+  # Until both hold, a wasi row is dropped LOUDLY naming the unmet
+  # condition — the same discipline as the windows/arm64 gates.
+  WASI_NO_SOURCE_NOTE = "the pinned tamatebako/ruby release publishes no " \
+                        "tfs-ruby-<v>-src-wasm32-wasip1.tar.gz (the source factory's wasm32-wasip1 scenario)"
+  WASI_LEG_UNWIRED_NOTE = "the wasm pair build leg is not wired yet (the wasi-sdk interpreter build + the cargo " \
+                          "wasm32-wasip1 driver link land with the wasm runtime pair; arm the TEBAKO_ENABLE_WASI_LEG " \
+                          "repository variable once they do)"
   # The source pin file: a diff that moves DEFAULT_RELEASE rebuilds exactly
   # the versions whose tarballs moved in the scenarios each platform
   # consumes (the pin lands by merge — no external sender required).
   PIN_FILE = "build/lib/tebako_runtime_builder/source_fetcher.rb"
-  PLATFORMS = %w[windows linux-gnu linux-musl macos].freeze
+  PLATFORMS = %w[windows linux-gnu linux-musl macos wasi].freeze
   # The scenario this platform's legs consume (macos reads the base
   # linux-gnu tarball — SourceFetcher.scenario_asset_names is the owner
   # of the platform→asset rule; this map only says which release
@@ -126,7 +145,10 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     "windows" => "msys",
     "linux-gnu" => "linux-gnu",
     "linux-musl" => "linux-musl",
-    "macos" => "linux-gnu"
+    "macos" => "linux-gnu",
+    # the wasm line's patched source: only the versions the source
+    # factory opts into the wasm32-wasip1 scenario ship the asset
+    "wasi" => "wasm32-wasip1"
   }.freeze
   # Asset name → [version, scenario]: the source release's naming
   # contract (unsuffixed = the linux-gnu scenario). A prerelease ruby
@@ -134,7 +156,7 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   ASSET_SCENARIO = /
     \Atfs-ruby-
     (\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)
-    -src(?:-(linux-musl|msys))?(?:-pass[12])?\.tar\.gz\z
+    -src(?:-(linux-musl|msys|wasm32-wasip1))?(?:-pass[12])?\.tar\.gz\z
   /x
 
   def initialize(argv, fetcher_factory: nil, differ: nil, link_unit_assets: nil)
@@ -452,10 +474,19 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   end
 
   def with_shas(versions)
+    versions = versions.select { |v| wasm_source_asset?(v) } if @platform == "wasi"
     versions.map do |v|
       { "version" => v, "src_sha256" => platform_tarball_sha256(v),
         "win_arm64" => TebakoRuntimeBuilder::RubyVersion.new(v).msys_arm64_capable? }
     end
+  end
+
+  # The wasm platform's ruby set is the versions whose wasm32-wasip1
+  # source asset the pinned source release carries: a version the source
+  # factory has not opted into the wasm scenario has no tree to build.
+  def wasm_source_asset?(version)
+    name = TebakoRuntimeBuilder::SourceFetcher.scenario_asset_names(version, matrix_platform).first
+    source_fetcher.sha256sums.key?(name)
   end
 
   # The cache-key sha is the sha of the tarball THIS platform consumes
@@ -470,6 +501,8 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   # The builder Platform for this matrix platform (the scenario asset
   # rule consumes it).
   def matrix_platform
+    return TebakoRuntimeBuilder::Platform.new("wasm32-wasip1", "wasm32") if @platform == "wasi"
+
     ostype = { "windows" => "x64-mingw-ucrt", "linux-gnu" => "linux-gnu",
                "linux-musl" => "linux-musl", "macos" => "darwin" }.fetch(@platform)
     TebakoRuntimeBuilder::Platform.new(ostype)
@@ -512,15 +545,23 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     note_arm64_incapable(rubies, env)
     env = env.map do |entry|
       host_id = TebakoRuntimeBuilder::Platform.host_id_for(entry["os"], entry["arch"])
-      # The in-leg sign step's tebako-pkg must EXECUTE on the leg's
-      # runner, and musl legs build inside the alpine container on a
-      # glibc ubuntu host: a musl-linked tool cannot exec there (its ELF
-      # interpreter is absent — execve answers ENOENT). The tool's
-      # platform is the runner's, never the artifact's.
-      sign_tool_host_id = entry["os"] == "linux-musl" ? "linux-gnu-#{entry["arch"]}" : host_id
-      entry.merge("host_id" => host_id, "sign_tool_host_id" => sign_tool_host_id)
+      entry.merge("host_id" => host_id, "sign_tool_host_id" => sign_tool_host_id(entry, host_id))
     end
     { run: rubies.any? && env.any?, rubies: rubies, env: env, why: why }
+  end
+
+  # The in-leg sign step's tebako-pkg must EXECUTE on the leg's runner,
+  # and musl legs build inside the alpine container on a glibc ubuntu
+  # host: a musl-linked tool cannot exec there (its ELF interpreter is
+  # absent — execve answers ENOENT). The tool's platform is the runner's,
+  # never the artifact's. The wasi pair is a portable module built on the
+  # linux-gnu runner whatever host consumes it.
+  def sign_tool_host_id(entry, host_id)
+    case entry["os"]
+    when "linux-musl" then "linux-gnu-#{entry["arch"]}"
+    when "wasi" then "linux-gnu-x86_64"
+    else host_id
+    end
   end
 
   # The universal chokepoint's windows/arm64 gate: EVERY trigger path
@@ -530,6 +571,11 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
   # release-API read happens only when a windows/arm64 row is actually in
   # play, memoized per computation.
   def serve_gated_env(env)
+    env = serve_gated_arm64(env)
+    serve_gated_wasi(env)
+  end
+
+  def serve_gated_arm64(env)
     arm64 = env.select { |entry| entry["os"] == "windows" && entry["arch"] == "arm64" }
     return env if arm64.empty?
 
@@ -537,6 +583,43 @@ class MatrixComputer # rubocop:disable Metrics/ClassLength
     return drop_arm64(arm64, env, reason) if reason
 
     env
+  end
+
+  # The wasi rows' gate (the universal chokepoint, like arm64's): every
+  # trigger path funnels through here, so a gated wasi leg can never enter
+  # a matrix by any door. Lazy: the pinned source release's index is read
+  # only when a wasi row is in play, memoized per computation.
+  def serve_gated_wasi(env)
+    wasi = env.select { |entry| entry["os"] == "wasi" }
+    return env if wasi.empty?
+
+    reason = wasi_block_reason
+    return drop_wasi(wasi, env, reason) if reason
+
+    env
+  end
+
+  def wasi_block_reason
+    return WASI_NO_SOURCE_NOTE unless wasm_source_published?
+    return WASI_LEG_UNWIRED_NOTE unless wasi_leg_armed?
+
+    nil
+  end
+
+  def wasm_source_published?
+    source_fetcher.sha256sums.keys.any? { |name| name.end_with?("-src-wasm32-wasip1.tar.gz") }
+  end
+
+  # The owner's serving switch for the wasm leg (the arm64 publish gate's
+  # sibling): build CI never consults it, and it needs the build leg wired
+  # first — arming it early fails the leg loudly instead of silently.
+  def wasi_leg_armed?
+    ENV.fetch("TEBAKO_ENABLE_WASI_LEG", "") == "true"
+  end
+
+  def drop_wasi(wasi, env, reason)
+    wasi.each { warn_note("wasi skipped — #{reason}") }
+    env.reject { |entry| entry["os"] == "wasi" }
   end
 
   # The unmet condition keeping windows/arm64 out of the matrix — the

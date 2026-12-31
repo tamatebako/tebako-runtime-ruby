@@ -69,7 +69,7 @@ on:
   workflow_call:
     inputs:
       platform:
-        description: 'windows | linux-gnu | linux-musl | macos'
+        description: 'windows | linux-gnu | linux-musl | macos | wasi'
         required: true
         type: string
       ruby_filter:
@@ -218,16 +218,23 @@ jobs:
           pristine="$PWD/.build/spec22-roll/pristine"
           mkdir -p "$out" "$pristine"
           case "${{ inputs.platform }}" in
-            windows)    platform=msys;       passes="1 2" ;;
-            linux-musl) platform=linux-musl; passes="2" ;;
-            *)          platform=linux-gnu;  passes="2" ;;
+            windows)    platform=msys;          passes="1 2" ;;
+            linux-musl) platform=linux-musl;    passes="2" ;;
+            wasi)       platform=wasm32-wasip1; passes="2" ;;
+            *)          platform=linux-gnu;     passes="2" ;;
           esac
           cd ruby-src
-          for v in $(ruby -ryaml -e 'puts YAML.load_file("versions.yml")["versions"].keys'); do
+          # The wasm roll carries only the versions the source factory
+          # opts into the wasm32-wasip1 scenario (the others ship no wasm
+          # tree); every other platform rolls the full version set.
+          want_scenario=""
+          [ "$platform" = "wasm32-wasip1" ] && want_scenario="wasm32-wasip1"
+          for v in $(ruby -ryaml -e 'want = ARGV[0].to_s; YAML.load_file("versions.yml")["versions"].each { |name, d| puts name if want.empty? || (d["scenarios"] || []).include?(want) }' "$want_scenario"); do
             for p in $passes; do
               case "${{ inputs.platform }}" in
                 windows)    asset="tfs-ruby-$v-src-msys-pass$p.tar.gz" ;;
                 linux-musl) asset="tfs-ruby-$v-src-linux-musl.tar.gz" ;;
+                wasi)       asset="tfs-ruby-$v-src-wasm32-wasip1.tar.gz" ;;
                 *)          asset="tfs-ruby-$v-src.tar.gz" ;;
               esac
               [ -f "$out/$asset" ] && continue
@@ -501,6 +508,11 @@ jobs:
           # a publish run serves it only with the variable armed).
           PUBLISH: ${{ inputs.publish }}
           TEBAKO_SERVE_WINDOWS_ARM64: ${{ vars.TEBAKO_SERVE_WINDOWS_ARM64 }}
+          # The wasi platform's serving gate (compute_matrix's wasi
+          # gate): the wasm pair build leg lands with the wasm runtime
+          # pair — until it is wired AND the source pin carries the
+          # wasm32-wasip1 tarballs, every wasi row is dropped loudly.
+          TEBAKO_ENABLE_WASI_LEG: ${{ vars.TEBAKO_ENABLE_WASI_LEG }}
           # compute_matrix reads the tamatebako/tebako release API (the
           # windows legs' asset gate): authenticated calls keep the
           # shared runner NAT's 60/h budget out of the plan.

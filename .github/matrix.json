@@ -97,6 +97,12 @@
       "container": null,
       "os": "windows",
       "arch": "arm64"
+    },
+    {
+      "host": "ubuntu-24.04",
+      "container": null,
+      "os": "wasi",
+      "arch": "wasm32"
     }
   ],
   "defer": {

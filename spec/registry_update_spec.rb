@@ -160,6 +160,24 @@ RSpec.describe RegistryUpdate do
     expect(payload["default"]).to eq("3.10.1-9.9.9")
   end
 
+  # The portable wasi-wasm32 shard (tebako#1309): the platform row keys
+  # on the spec 03 §3 triplet wasm32-wasi (the rendering maps the shard's
+  # release-asset spelling wasi-wasm32 through Platform::TPKG_TRIPLETS),
+  # names the module asset with its own spelling and carries the env
+  # image companion beside it.
+  it "renders a wasi-wasm32 shard as the wasm32-wasi triplet row" do
+    shards = shards_of({ ruby: "4.0.10", platform: "wasi-wasm32",
+                         blksum: { "filename" => "tebako-runtime-9.9.9-ruby-4.0.10-wasi-wasm32.tfs.blksum.json",
+                                   "sha256" => Digest::SHA256.hexdigest("BYTES-blksum") } })
+    doc = YAML.safe_load(render(shards))
+    row = doc["payloads"].find { |p| p["name"] == "ruby" }
+                         .fetch("versions").find { |v| v["version"] == "4.0.10-9.9.9" }
+    expect(row["platforms"].keys).to eq(["wasm32-wasi"])
+    expect(row["platforms"]["wasm32-wasi"]["artifact"])
+      .to eq("tebako-runtime-9.9.9-4.0.10-wasi-wasm32")
+    expect(row["release"]).to eq("ref" => "tfs:github:tamatebako/tebako-runtime-ruby:v9.9.9")
+  end
+
   # Spec 36 §5: a bundle-era shard's platform row names the BUNDLE (the
   # one payload asset the release serves) and pins its sha — the shard's
   # exe field stays a member pin, never the served artifact.

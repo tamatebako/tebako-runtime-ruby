@@ -104,6 +104,20 @@ The windows/arm64 leg is wired but stays disabled until the product
 publishes the arm64 Windows link unit; publish runs additionally require
 the `TEBAKO_SERVE_WINDOWS_ARM64` repository variable.
 
+The **wasi** platform (the portable wasm32-wasip1 runtime pair,
+tamatebako/tebako#1309) is in the vocabulary — release-asset spelling
+`wasi-wasm32`, spec 03 §3 triplet `wasm32-wasi`, configure triplet
+`wasm32-wasip1`, the `wasi` shard — and consumed as the source factory's
+`tfs-ruby-<version>-src-wasm32-wasip1.tar.gz` (the `wasm32-wasip1`
+scenario, opted in per version). Its legs are GATED in
+`scripts/compute_matrix.rb`: the pinned source release must carry the
+wasm tarball and the leg must be armed with `TEBAKO_ENABLE_WASI_LEG`
+(the wasm pair build — the wasi-sdk interpreter module linked against
+the `tebako-driver` crate compiled for wasm32-wasip1, plus its publish
+lane — lands with the wasm runtime pair); until both hold, every wasi
+row is dropped with a note naming the unmet condition. A gated
+`build-wasi.yml` dispatches the shared `_build-platform.yml`.
+
 ## Building a runtime locally
 
 ```sh

@@ -68,6 +68,11 @@ module TebakoRuntimeBuilder
         ["#{base}-msys-pass1.tar.gz", "#{base}-msys-pass2.tar.gz"]
       elsif platform.musl?
         ["#{base}-linux-musl.tar.gz"]
+      elsif platform.wasi?
+        # The wasm32-wasip1 scenario (tamatebako/ruby's wasm source
+        # line): only the versions the source factory opts in ship it —
+        # a version without the asset simply has no wasm tree.
+        ["#{base}-wasm32-wasip1.tar.gz"]
       else
         ["#{base}.tar.gz"]
       end

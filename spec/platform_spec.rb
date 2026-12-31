@@ -174,6 +174,34 @@ RSpec.describe TebakoRuntimeBuilder::Platform do
     expect(described_class::CONFIGURE_DLD_PINS.keys - described_class::HOST_IDS.values).to be_empty
   end
 
+  # The portable wasm32-wasip1 target (tebako#1309): release-asset name
+  # wasi-wasm32, spec 03 §3 triplet wasm32-wasi, configure triplet
+  # wasm32-wasip1 — the same mount root, no exe suffix, no native build
+  # path (m_files fails named) and no published link unit (the wasm pair
+  # links the driver crate built for wasm32-wasip1).
+  it "detects the portable wasi target" do
+    wasi = described_class.new("wasm32-wasip1", "wasm32")
+    expect(wasi.wasi?).to be(true)
+    expect(wasi.linux?).to be(false)
+    expect(wasi.macos?).to be(false)
+    expect(wasi.msys?).to be(false)
+    expect(wasi.host_id).to eq("wasi-wasm32")
+    expect(wasi.tpkg_triplet).to eq("wasm32-wasi")
+    expect(wasi.configure_triplet).to eq("wasm32-wasip1")
+    expect(wasi.fs_mount_point).to eq("/__tfs__")
+    expect(wasi.exe_suffix).to eq("")
+    expect(wasi.configure_cpu_pin).to eq("")
+    expect(wasi.configure_dld_pin).to eq("")
+  end
+
+  it "refuses the native CMake path and the link-unit pin for the wasi target, by name" do
+    wasi = described_class.new("wasm32-wasip1", "wasm32")
+    expect { wasi.m_files }
+      .to raise_error(TebakoRuntimeBuilder::Error) { |e| expect(e.error_code).to eq(112) }
+    expect { described_class.link_unit_pid_for("wasi", "wasm32") }
+      .to raise_error(TebakoRuntimeBuilder::Error) { |e| expect(e.error_code).to eq(112) }
+  end
+
   it "rejects unsupported operating systems" do
     expect { described_class.new("x86_64-freebsd", "x86_64").host_id }
       .to raise_error(TebakoRuntimeBuilder::Error)
