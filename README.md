@@ -109,14 +109,19 @@ tamatebako/tebako#1309) is in the vocabulary — release-asset spelling
 `wasi-wasm32`, spec 03 §3 triplet `wasm32-wasi`, configure triplet
 `wasm32-wasip1`, the `wasi` shard — and consumed as the source factory's
 `tfs-ruby-<version>-src-wasm32-wasip1.tar.gz` (the `wasm32-wasip1`
-scenario, opted in per version). Its legs are GATED in
-`scripts/compute_matrix.rb`: the pinned source release must carry the
-wasm tarball and the leg must be armed with `TEBAKO_ENABLE_WASI_LEG`
-(the wasm pair build — the wasi-sdk interpreter module linked against
-the `tebako-driver` crate compiled for wasm32-wasip1, plus its publish
-lane — lands with the wasm runtime pair); until both hold, every wasi
-row is dropped with a note naming the unmet condition. A gated
-`build-wasi.yml` dispatches the shared `_build-platform.yml`.
+scenario, opted in per version). It is built by its own builder form
+(`tools/build_runtime --platform wasi`, `WasiBuilder`): the pinned
+wasi-sdk + binaryen toolchain (`WasiToolchain`), the interpreter module
+linked against the wasm32-wasip1 `tebako-driver`/`tfs` staticlib
+(source-staged by `ci/link-unit-wasi.sh` — the product publishes no wasm
+link-unit tarball, and the wasm target is LimniFS-only with no native
+closure), and the same limnifs env image the native legs publish. Its
+legs are GATED in `scripts/compute_matrix.rb`: the pinned source release
+must carry the wasm tarball and the leg must be armed with
+`TEBAKO_ENABLE_WASI_LEG`; until both hold, every wasi row is dropped
+with a note naming the unmet condition. A gated `build-wasi.yml`
+dispatches the shared `_build-platform.yml`; the wasi boot smoke runs the
+pair under the pinned wasmtime host (`ci/wasm-host.sh`).
 
 ## Building a runtime locally
 

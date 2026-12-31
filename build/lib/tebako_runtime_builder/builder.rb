@@ -39,7 +39,7 @@ module TebakoRuntimeBuilder
   class Builder # rubocop:disable Metrics/ClassLength
     def initialize(repo_root:, ruby_version:, tebako_version:, prefix:, output:, # rubocop:disable Metrics/ParameterLists,Metrics/MethodLength
                    patchelf: false, jobs: nil, release: SourceFetcher::DEFAULT_RELEASE, mirror: nil,
-                   image: true, embed_image: false, tfs: nil)
+                   image: true, embed_image: false, tfs: nil, platform: nil)
       @repo_root = repo_root
       @ruby_version = ruby_version
       @tebako_version = tebako_version
@@ -52,7 +52,10 @@ module TebakoRuntimeBuilder
       @image = image
       @embed_image = embed_image
       @tfs = tfs
-      @platform = TebakoRuntimeBuilder::Platform.new
+      # The artifact platform: the build host by default; the wasi pair's
+      # builder names the portable target explicitly (WasiBuilder — the
+      # same runner compiles a wasm32-wasip1 artifact).
+      @platform = platform || TebakoRuntimeBuilder::Platform.new
     end
 
     def run # rubocop:disable Metrics/MethodLength,Metrics/AbcSize -- the build's ordered stages, one call per line

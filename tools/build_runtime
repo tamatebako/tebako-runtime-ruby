@@ -72,7 +72,7 @@ def image_options(opts, options)
   end
 end
 
-parser = OptionParser.new do |opts|
+parser = OptionParser.new do |opts| # rubocop:disable Metrics/BlockLength
   opts.banner = "Usage: tools/build_runtime [options]"
   opts.on("-R", "--ruby VERSION", "Ruby version to build (e.g. 3.3.7), required") { |v| options[:ruby] = v }
   opts.on("-o", "--output PATH", "Output runtime package path " \
@@ -92,6 +92,8 @@ parser = OptionParser.new do |opts|
     options[:src_mirror] = v
   end
   opts.on("-P", "--patchelf", "Remove the GLIBC_PRIVATE reference (linux-gnu only)") { options[:patchelf] = true }
+  opts.on("--platform TARGET", "Artifact platform: wasi (the portable wasm32-wasip1 runtime pair; " \
+                               "default: this build host)") { |v| options[:platform] = v }
   opts.on("-j", "--jobs N", Integer, "Build parallelism (default: detected core count)") { |v| options[:jobs] = v }
   image_options(opts, options)
   opts.on("-h", "--help", "Print this help") do
@@ -109,20 +111,30 @@ begin
   end
 
   tebako_version = options[:tebako_version] || File.read(File.join(REPO_ROOT, "VERSION")).strip
-  builder = TebakoRuntimeBuilder::Builder.new(
+  if options[:platform] && options[:platform] != "wasi"
+    raise TebakoRuntimeBuilder::Error.new(
+      "--platform #{options[:platform]} is not a buildable target (only wasi, the portable wasm32-wasip1 " \
+      "runtime pair; the native platforms build on their own host)", 64
+    )
+  end
+  common = {
     repo_root: REPO_ROOT,
     ruby_version: options[:ruby],
     tebako_version: tebako_version,
     prefix: options[:prefix],
     output: options[:output],
-    patchelf: options[:patchelf],
     jobs: options[:jobs],
     release: options[:src_release],
     mirror: options[:src_mirror],
     image: options[:image],
-    embed_image: options[:embed_image],
     tfs: options[:tfs]
-  )
+  }
+  builder = if options[:platform] == "wasi"
+              TebakoRuntimeBuilder::WasiBuilder.new(**common)
+            else
+              TebakoRuntimeBuilder::Builder.new(**common, patchelf: options[:patchelf],
+                                                          embed_image: options[:embed_image])
+            end
   builder.run
 rescue TebakoRuntimeBuilder::Error => e
   puts "build_runtime failed: #{e.message} [#{e.error_code}]"

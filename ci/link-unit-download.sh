@@ -35,6 +35,13 @@ case "$os/$arch" in
   macos/arm64)       pid=macos-arm64 ;;
   windows/x86_64)    pid=x86_64-windows-gnu ;;
   windows/arm64)     pid=aarch64-windows-gnu ;;
+  # The wasm pair's driver is source-staged (ci/link-unit-wasi.sh): the
+  # product publishes no wasm link-unit tarball (tebako#1309, spec 17
+  # §1a), so the pin is always a miss — never an error.
+  wasi/wasm32)
+    echo "the wasi leg stages its link unit from source (no published wasm unit) — pin miss"
+    hit false
+    exit 0 ;;
   *) echo "::error::no link-unit platform id for $os/$arch"; exit 64 ;;
 esac
 

@@ -42,7 +42,11 @@ module TebakoRuntimeBuilder
   # internal patch layout.
   class SourceFetcher # rubocop:disable Metrics/ClassLength
     REPO = "tamatebako/ruby"
-    DEFAULT_RELEASE = "v0.2.45"
+    # v0.2.46 is the first source release carrying the wasm32-wasip1
+    # scenario asset (tfs-ruby-4.0.10-src-wasm32-wasip1.tar.gz,
+    # tamatebako/ruby#174) — the wasi leg's gate (compute_matrix's
+    # wasm_source_published?) keys on it.
+    DEFAULT_RELEASE = "v0.2.46"
     MAX_REDIRECTS = 5
 
     def initialize(cache_dir:, release: DEFAULT_RELEASE, mirror: nil)

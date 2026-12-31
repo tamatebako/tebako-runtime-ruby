@@ -477,12 +477,12 @@ RSpec.describe MatrixComputer do
       expect(JSON.parse(out[/^env-matrix=(.+)$/, 1])).to be_empty
     end
 
-    it "drops the wasi row loudly naming the unwired leg once the source tarball exists but the leg is unarmed" do
+    it "drops the wasi row loudly naming the unarmed leg once the source tarball exists but the arm switch is off" do
       sums_by_pin[nil] = wasm_sums
       out = nil
       expect do
         out = wasi_dispatch
-      end.to output(/WARN: note: wasi skipped — the wasm pair build leg is not wired yet/).to_stdout
+      end.to output(/WARN: note: wasi skipped — the wasi leg is not armed/).to_stdout
       expect(legs(out)).to eq("false")
     end
 

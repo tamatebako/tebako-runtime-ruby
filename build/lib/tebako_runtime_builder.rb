@@ -62,6 +62,9 @@ module TebakoRuntimeBuilder
   autoload :SupportDlls,    File.expand_path("tebako_runtime_builder/support_dlls", __dir__)
   autoload :TfsTool,        File.expand_path("tebako_runtime_builder/tfs_tool", __dir__)
   autoload :UrlFetch,       File.expand_path("tebako_runtime_builder/url_fetch", __dir__)
+  autoload :WasiBootSmoke,  File.expand_path("tebako_runtime_builder/wasi_boot_smoke", __dir__)
+  autoload :WasiBuilder,    File.expand_path("tebako_runtime_builder/wasi_builder", __dir__)
+  autoload :WasiToolchain,  File.expand_path("tebako_runtime_builder/wasi_toolchain", __dir__)
 
   # Bundler/rubygems versions pinned by the gem's scenario manager. For the
   # supported ruby matrix (>= 3.1.6) the gem's deploy gates make the rubygems
