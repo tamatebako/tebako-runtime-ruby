@@ -280,7 +280,12 @@ jobs:
           set -euo pipefail
           out="$PWD/.build/spec22-roll/dist"
           [ -d "$out" ] || { echo "::error::the source roll directory is missing: $out"; exit 1; }
-          ( cd "$out" && for f in *.tar.gz; do sha256sum "$f" > "$f.sha256"; done )
+          # An empty roll is valid (the wasi platform rolls only the
+          # versions the source factory opted into the wasm32-wasip1
+          # scenario; none opted in yet ⇒ nothing to sidecar, and the
+          # compute gate drops the wasi rows loudly).
+          ( cd "$out" && for f in *.tar.gz; do [ -e "$f" ] || continue; sha256sum "$f" > "$f.sha256"; done )
+          echo "sidecars written for $(ls "$out"/*.tar.gz 2>/dev/null | wc -l) tarball(s)"
 
       - name: Upload the roll
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
