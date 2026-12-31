@@ -286,6 +286,14 @@ jobs:
           # compute gate drops the wasi rows loudly).
           ( cd "$out" && for f in *.tar.gz; do [ -e "$f" ] || continue; sha256sum "$f" > "$f.sha256"; done )
           echo "sidecars written for $(ls "$out"/*.tar.gz 2>/dev/null | wc -l) tarball(s)"
+          # actions/upload-artifact creates NO artifact for an empty path,
+          # and the compute job downloads this artifact by name. An empty
+          # roll (the wasi platform before any version opts into the wasm
+          # scenario) plants a marker so the artifact exists; the compute
+          # gate reads the empty index and drops the wasi rows loudly.
+          if ! ls "$out"/*.tar.gz >/dev/null 2>&1; then
+            echo "empty roll: no tarballs rolled for ${{ inputs.platform }}" > "$out/ROLL-EMPTY"
+          fi
 
       - name: Upload the roll
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
