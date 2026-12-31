@@ -205,7 +205,7 @@ jobs:
 
       - name: Setup Ruby
         if: steps.roll-cache.outputs.cache-hit != 'true'
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: 3.3
           bundler-cache: false
@@ -347,7 +347,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Ruby
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: 3.3
           bundler-cache: true
@@ -1339,7 +1339,7 @@ jobs:
 
       - name: Setup Ruby
         if: matrix.env.container == null && matrix.env.os != 'windows'
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           # The wasi leg's ruby cross build needs a SAME-version baseruby
           # (ruby's wasm/README.md) — the builder takes the ruby running
@@ -2062,7 +2062,7 @@ jobs:
       # build above never sees a bundle exec RUBYOPT.
       - name: Setup Ruby for boot-smoke (container legs)
         if: matrix.env.container != null && matrix.env.os != 'linux-musl'
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: 3.3
           bundler-cache: true
@@ -2491,7 +2491,7 @@ jobs:
         run: bash ci/image-sbom.sh "runtime-packages/tebako-runtime-${{ needs.compute.outputs.tebako-version }}-${{ needs.compute.outputs.lang-infix }}${{ matrix.ruby.version }}-${{ matrix.env.host_id }}.tfs" "${{ needs.compute.outputs.link-unit-release }}"
 
       - name: Setup Ruby (the release tooling)
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: '4.0'
           bundler-cache: true
@@ -2616,7 +2616,7 @@ jobs:
           private-key: ${{ secrets.TEBAKO_CI_APP_PRIVATE_KEY }}
 
       - name: Setup Ruby (the release tooling)
-        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1.321.0
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1.353.0
         with:
           ruby-version: '3.3'
           bundler-cache: true
