@@ -23,4 +23,9 @@
 # signer coverage (tamatebako/tebako-release#39, tebako#1184/#1187).
 # v0.7.0: keyless OIDC signing mode (TEBAKO_RELEASE_SIGNING_MODE=oidc,
 # spec 09 §11.8; tamatebako/tebako-release#41, tamatebako/tebako#1381).
-release_tooling: "v0.7.0"
+# v0.7.1: the signer probes the resolved tebako-pkg before signing — a
+# candidate that cannot sign (the v2.8.112 passphrase-missing regression)
+# is skipped loudly and the walk continues to the previous complete release;
+# TEBAKO_SIGNER_VERSION / contract signer_version pins one signer
+# (tamatebako/tebako-release#43/#44).
+release_tooling: "v0.7.1"
