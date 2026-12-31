@@ -62,7 +62,7 @@ if [ ! -x "$dest/wasmtime/wasmtime" ]; then
   tar -xJf "$tar" -C "$dest/wasmtime" --strip-components=1
 fi
 [ -x "$dest/wasmtime/wasmtime" ] || { echo "ci/wasm-host.sh: the unpack left no wasmtime/wasmtime" >&2; exit 1; }
-"$dest/wasmtime/wasmtime" --version
+"$dest/wasmtime/wasmtime" --version >&2
 
 cat > "$dest/env.sh" <<EOF
 export WASMTIME="$dest/wasmtime/wasmtime"
