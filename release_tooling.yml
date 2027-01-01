@@ -28,4 +28,7 @@
 # is skipped loudly and the walk continues to the previous complete release;
 # TEBAKO_SIGNER_VERSION / contract signer_version pins one signer
 # (tamatebako/tebako-release#43/#44).
-release_tooling: "v0.7.1"
+# v0.7.2: the wasi/wasm32 release platform id (wasi-wasm32, triplet
+# wasm32-wasi) so a wasi publish leg can name its package
+# (tamatebako/tebako-release#47, tamatebako/tebako#1309).
+release_tooling: "v0.7.2"
