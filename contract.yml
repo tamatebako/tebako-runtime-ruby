@@ -296,7 +296,11 @@ link_unit_release: "v2.8.113"
 # consumption stays on its own line. (The v2.8.28 unit's boot behavior
 # under this factory's embedding is under investigation — the pin split
 # keeps the gate unblocked by it.)
-registry_reader_release: "v2.8.28"
+# v2.8.113: wasi rows render the wasm32-wasi triplet (spec 03 §3); the
+# v2.8.28 reader predates the Wasm32Wasi platform variant and rejects the
+# accumulated mirror with "data did not match any variant of untagged
+# enum Repr" (wasi publish run 53061115059).
+registry_reader_release: "v2.8.113"
 
 # The release machinery pin: the tamatebako/tebako-release tag
 # the Gemfile resolves (the legs' publish/sign jobs + the coordinator's
