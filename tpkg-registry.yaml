@@ -14129,6 +14129,19 @@ payloads:
         abi: x64-mingw-ucrt
     release:
       ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.17.26-ruby4.0-macos
+  - version: 4.0.10-0.18.0
+    platforms:
+      wasm32-wasi:
+        artifact: tebako-runtime-0.18.0-ruby-4.0.10-wasi-wasm32.tar.gz
+        sha256: 4d3b06fb47bf9d031acf85850a90582bcfd8ad0199fa2981c2bfdd4c68c44aaa
+        release:
+          ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.18.0
+        blksum:
+          filename: tebako-runtime-0.18.0-ruby-4.0.10-wasi-wasm32.tfs.blksum.json
+          sha256: 5a67a9cf2a55d8a164f6a392fa52b956869a03901c2b5f627f994d7bf21fc0b0
+        abi: wasm32-wasi
+    release:
+      ref: tfs:github:tamatebako/tebako-runtime-ruby:v0.18.0
   - version: 4.1.0-0.18.0
     platforms:
       aarch64-linux-gnu:
